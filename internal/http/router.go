@@ -4,6 +4,7 @@ import (
 	"log"
 
 	"redbook/internal/middleware"
+	"redbook/internal/note"
 	"redbook/internal/user"
 
 	"github.com/gin-gonic/gin"
@@ -27,13 +28,24 @@ func SetRouter(db *gorm.DB) *gin.Engine {
 	{
 		userGroup.POST("/register", userHandler.CreateUser)
 		userGroup.POST("/login", userHandler.Login)
-		userGroup.POST("/refresh", userHandler.Refresh) // 无感刷新（不需要 auth）
+		userGroup.POST("/refresh", userHandler.Refresh)
 	}
 
-	// 需要认证的路由
 	authGroup := r.Group("/api/user", middleware.Auth())
 	{
-		authGroup.POST("/logout", userHandler.Logout) // 登出（需要 auth）
+		authGroup.POST("/logout", userHandler.Logout)
+	}
+
+	// —— note 模块 ————————————————————————————————
+	noteRepo := note.NewNoteRepository(db)
+	noteService := note.NewNoteService(db, noteRepo)
+	noteHandler := note.NewNoteHandler(noteService)
+
+	noteAuth := r.Group("/api/note", middleware.Auth())
+	{
+		noteAuth.POST("", noteHandler.CreateNote)           // 发布笔记
+		noteAuth.POST("/draft", noteHandler.SaveDraft)      // 保存草稿
+		noteAuth.PUT("/:id/publish", noteHandler.PublishDraft) // 草稿转发布
 	}
 
 	return r

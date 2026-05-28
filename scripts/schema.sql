@@ -50,6 +50,8 @@ CREATE TABLE `t_note` (
   `user_id`    BIGINT       NOT NULL COMMENT '作者ID',
   `title`      VARCHAR(128) NOT NULL DEFAULT '' COMMENT '标题',
   `content`    TEXT         NOT NULL COMMENT '正文',
+  `images`     JSON         DEFAULT NULL COMMENT '图片列表（JSON 数组，最多 9 张）',
+  `tags`       JSON         DEFAULT NULL COMMENT '标签列表（JSON 字符串数组）',
   `type`       TINYINT      NOT NULL DEFAULT 1 COMMENT '1图文 2视频',
   `status`     TINYINT      NOT NULL DEFAULT 0 COMMENT '0草稿 1审核中 2已发布 3违规',
   `visibility` TINYINT      NOT NULL DEFAULT 1 COMMENT '1公开 2仅自己',
@@ -66,21 +68,7 @@ CREATE TABLE `t_note` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='笔记表';
 
 -- -----------------------------------------------------
--- 4. 笔记图片表
--- -----------------------------------------------------
-CREATE TABLE `t_note_image` (
-  `id`         BIGINT           NOT NULL COMMENT 'Snowflake ID',
-  `note_id`    BIGINT           NOT NULL COMMENT '笔记ID',
-  `object_key` VARCHAR(512)     NOT NULL COMMENT 'MinIO object key',
-  `width`      INT UNSIGNED     NOT NULL DEFAULT 0 COMMENT '图片宽度',
-  `height`     INT UNSIGNED     NOT NULL DEFAULT 0 COMMENT '图片高度',
-  `sort`       SMALLINT UNSIGNED NOT NULL DEFAULT 0 COMMENT '排序',
-  PRIMARY KEY (`id`),
-  KEY `idx_note` (`note_id`, `sort`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='笔记图片表';
-
--- -----------------------------------------------------
--- 5. 笔记计数表
+-- 4. 笔记计数表
 -- -----------------------------------------------------
 CREATE TABLE `t_note_count` (
   `note_id`       BIGINT           NOT NULL COMMENT '笔记ID',
@@ -95,31 +83,7 @@ CREATE TABLE `t_note_count` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='笔记计数表';
 
 -- -----------------------------------------------------
--- 6. 标签表
--- -----------------------------------------------------
-CREATE TABLE `t_tag` (
-  `id`         BIGINT       NOT NULL COMMENT 'Snowflake ID',
-  `name`       VARCHAR(32)  NOT NULL COMMENT '标签名',
-  `note_count` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '关联笔记数',
-  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_name` (`name`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='标签表';
-
--- -----------------------------------------------------
--- 7. 笔记-标签关联表
--- -----------------------------------------------------
-CREATE TABLE `t_note_tag` (
-  `id`      BIGINT NOT NULL COMMENT 'Snowflake ID',
-  `note_id` BIGINT NOT NULL COMMENT '笔记ID',
-  `tag_id`  BIGINT NOT NULL COMMENT '标签ID',
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_note_tag` (`note_id`, `tag_id`),
-  KEY `idx_tag` (`tag_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='笔记-标签关联表';
-
--- -----------------------------------------------------
--- 8. 话题表
+-- 5. 话题表
 -- -----------------------------------------------------
 CREATE TABLE `t_topic` (
   `id`         BIGINT       NOT NULL COMMENT 'Snowflake ID',
@@ -279,3 +243,22 @@ CREATE TABLE `t_count_log` (
   KEY `idx_status_created` (`status`, `created_at`),
   KEY `idx_note` (`note_id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='计数变更日志表';
+
+-- -----------------------------------------------------
+-- 19. 本地消息表（Outbox Pattern）
+-- -----------------------------------------------------
+CREATE TABLE `t_local_message` (
+  `id`            BIGINT       NOT NULL COMMENT 'Snowflake ID',
+  `topic`         VARCHAR(64)  NOT NULL COMMENT '目标 MQ topic',
+  `key`           VARCHAR(128) NOT NULL COMMENT '消息 key（分区有序 + 幂等去重）',
+  `payload`       TEXT         NOT NULL COMMENT '消息体 JSON',
+  `status`        TINYINT      NOT NULL DEFAULT 0 COMMENT '0待发送 1已发送 2失败',
+  `retry_count`   INT          NOT NULL DEFAULT 0 COMMENT '已重试次数',
+  `max_retries`   INT          NOT NULL DEFAULT 3 COMMENT '最大重试次数',
+  `next_retry_at` DATETIME     NOT NULL COMMENT '下次重试时间',
+  `created_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`    DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `sent_at`       DATETIME     DEFAULT NULL COMMENT '发送成功时间',
+  PRIMARY KEY (`id`),
+  KEY `idx_status_retry` (`status`, `next_retry_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='本地消息表（Outbox Pattern）';

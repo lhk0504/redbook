@@ -9,6 +9,7 @@ package jwt
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 
 	"redbook/config"
@@ -24,6 +25,12 @@ type Claims struct {
 	UID   string `json:"uid"`   // 用户 RedBook 号
 	Phone string `json:"phone"` // 手机号
 	jwt.RegisteredClaims
+}
+
+// UserID 将 UID（字符串）转换为 int64（Snowflake ID），供业务层使用。
+func (c *Claims) UserID() int64 {
+	id, _ := strconv.ParseInt(c.UID, 10, 64)
+	return id
 }
 
 // TokenPair 登录 / 刷新后返回的 token 对。

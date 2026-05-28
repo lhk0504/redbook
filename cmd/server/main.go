@@ -1,12 +1,19 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
+	"os"
+	"os/signal"
+	"syscall"
 
 	"redbook/config"
 	"redbook/internal/http"
 	"redbook/internal/middleware"
+	"redbook/internal/mq"
+	"redbook/internal/mq/consumer"
+	"redbook/internal/mq/producer"
 	redisPkg "redbook/internal/pkg/redis"
 	"redbook/internal/pkg/snowflake"
 
@@ -48,13 +55,43 @@ func main() {
 	}
 	fmt.Println("redis connected")
 
-	// 6. 初始化路由
+	// 6. 初始化 RocketMQ 生产者
+	prod, err := producer.NewRocketMQProducer(
+		cfg.RocketMQ.NameServer,
+		cfg.RocketMQ.GroupName,
+	)
+	if err != nil {
+		log.Fatalf("init rocketmq producer failed: %v", err)
+	}
+	defer prod.Shutdown()
+	fmt.Println("rocketmq producer connected")
+
+	// 7. 启动审核 Consumer（监听 note_publish topic，审核通过后 status 1→2）
+	auditConsumer, err := consumer.NewAuditConsumer(db, cfg.RocketMQ.NameServer)
+	if err != nil {
+		log.Fatalf("init audit consumer failed: %v", err)
+	}
+	defer auditConsumer.Shutdown()
+
+	// 8. 启动后台 worker（轮询本地消息表 → 发送到 MQ）
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	go mq.StartWorker(ctx, db, prod)
+
+	// 8. 初始化路由
 	r := http.SetRouter(db)
 
-	// 7. 启动 HTTP 服务
+	// 9. 启动 HTTP 服务（阻塞）
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)
 	fmt.Printf("server starting on http://127.0.0.1%s\n", addr)
 	if err := r.Run(addr); err != nil {
 		log.Fatalf("server startup failed: %v", err)
 	}
+
+	// 10. 优雅关闭：收到 SIGINT/SIGTERM 时 cancel worker
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+	cancel()
+	fmt.Println("server shutting down")
 }

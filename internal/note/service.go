@@ -30,9 +30,9 @@ const (
 	StatusViolated  = 3 // 违规
 )
 
-// PublishNote 发布笔记（status=2）。
+// PublishNote 发布笔记（status=1 审核中，MQ 审核通过后改为 2）。
 func (s *NoteService) PublishNote(c *gin.Context, req *CreateNoteRequest) (int64, error) {
-	return s.create(c, req, StatusPublished)
+	return s.create(c, req, StatusAuditing)
 }
 
 // SaveDraft 保存草稿（status=0）。
@@ -47,8 +47,8 @@ func (s *NoteService) DraftToPublish(c *gin.Context, noteID int64) error {
 		return errcode.ErrUnauthorized
 	}
 
-	// 更新状态：草稿(0) → 已发布(2)
-	if err := s.noteRepo.UpdateNoteStatus(c, noteID, claims.UserID(), StatusDraft, StatusPublished); err != nil {
+	// 更新状态：草稿(0) → 审核中(1)
+	if err := s.noteRepo.UpdateNoteStatus(c, noteID, claims.UserID(), StatusDraft, StatusAuditing); err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return errcode.ErrNoteNotFound
 		}
@@ -142,8 +142,8 @@ func (s *NoteService) create(c *gin.Context, req *CreateNoteRequest, status int8
 			return err
 		}
 
-		// INSERT t_local_message（仅发布状态，草稿不触发 MQ）
-		if status == StatusPublished {
+		// INSERT t_local_message（审核中状态写入，草稿不触发 MQ）
+		if status == StatusAuditing {
 			payload, _ := json.Marshal(map[string]interface{}{
 				"note_id": note.ID,
 				"user_id": note.UserID,

@@ -40,8 +40,8 @@ minio:
   use_ssl: false
 
 rocketmq:
-  name_server: 127.0.0.1:9876
-  group_name: redbook-group
+  name_server: "127.0.0.1:9876"
+  group_name: "redbook-group"
 
 meilisearch:
   host: http://127.0.0.1:7700

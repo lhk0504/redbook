@@ -2,25 +2,39 @@ package http
 
 import (
 	"log"
+
+	"redbook/internal/middleware"
 	"redbook/internal/user"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
 )
 
+// SetRouter 初始化所有模块的路由。
+// db 已连接的 GORM 实例，内部按模块垂直切片组装 handler/service/repo。
 func SetRouter(db *gorm.DB) *gin.Engine {
 	r := gin.Default()
 	if err := r.SetTrustedProxies(nil); err != nil {
 		log.Printf("SetTrustedProxies failed: %v", err)
 	}
 
-	// user
-	userRepository := user.NewUserRepository(db)
-	userService := user.NewUserService(userRepository)
+	// —— user 模块 ————————————————————————————————
+	userRepo := user.NewUserRepository(db)
+	userService := user.NewUserService(userRepo)
 	userHandler := user.NewUserHandler(userService)
+
 	userGroup := r.Group("/api/user")
 	{
 		userGroup.POST("/register", userHandler.CreateUser)
+		userGroup.POST("/login", userHandler.Login)
+		userGroup.POST("/refresh", userHandler.Refresh) // 无感刷新（不需要 auth）
 	}
+
+	// 需要认证的路由
+	authGroup := r.Group("/api/user", middleware.Auth())
+	{
+		authGroup.POST("/logout", userHandler.Logout) // 登出（需要 auth）
+	}
+
 	return r
 }

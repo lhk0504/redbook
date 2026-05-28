@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"math/rand"
 	"time"
 
 	"redbook/internal/note"
@@ -69,6 +70,7 @@ func (ac *AuditConsumer) handle(ctx context.Context, msgs ...*primitive.MessageE
 func (ac *AuditConsumer) process(ctx context.Context, msg *primitive.MessageExt) error {
 	var payload struct {
 		NoteID int64 `json:"note_id"`
+		UserID int64 `json:"user_id"`
 	}
 	if err := json.Unmarshal(msg.Body, &payload); err != nil {
 		log.Printf("[Audit-Consumer] unmarshal error: %v", err)
@@ -98,28 +100,30 @@ func (ac *AuditConsumer) process(ctx context.Context, msg *primitive.MessageExt)
 	var nc note.NoteCount
 	ac.db.First(&nc, payload.NoteID)
 
-	// 4. 写入 Redis 缓存预热（note:{id} Hash，TTL 12h）
-	noteKey := fmt.Sprintf("note:%d", payload.NoteID)
+	// 4. 写入 Redis 缓存预热（note:{user_id}:{note_id} Hash）
+	// TTL = 12h + 随机 0~30min，防止缓存雪崩
+	noteKey := fmt.Sprintf("note:%d:%d", payload.UserID, payload.NoteID)
+	ttl := 12*time.Hour + time.Duration(rand.Intn(30))*time.Minute
 	pipe := redis.Client.Pipeline()
 
 	pipe.HSet(ctx, noteKey, map[string]interface{}{
-		"id":         n.ID,
-		"user_id":    n.UserID,
-		"title":      n.Title,
-		"content":    n.Content,
-		"images":     string(mustMarshal(n.Images)),
-		"tags":       string(mustMarshal(n.Tags)),
-		"type":       n.Type,
-		"status":     n.Status,
-		"visibility": n.Visibility,
-		"city":       n.City,
-		"created_at": n.CreatedAt.Format(time.RFC3339),
+		"id":            n.ID,
+		"user_id":       n.UserID,
+		"title":         n.Title,
+		"content":       n.Content,
+		"images":        string(mustMarshal(n.Images)),
+		"tags":          string(mustMarshal(n.Tags)),
+		"type":          n.Type,
+		"status":        n.Status,
+		"visibility":    n.Visibility,
+		"city":          n.City,
+		"created_at":    n.CreatedAt.Format(time.RFC3339),
 		"like_count":    nc.LikeCount,
 		"collect_count": nc.CollectCount,
 		"comment_count": nc.CommentCount,
 		"view_count":    nc.ViewCount,
 	})
-	pipe.Expire(ctx, noteKey, 12*time.Hour)
+	pipe.Expire(ctx, noteKey, ttl)
 
 	if _, err := pipe.Exec(ctx); err != nil {
 		log.Printf("[Audit-Consumer] cache warm error: id=%d err=%v", payload.NoteID, err)

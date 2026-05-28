@@ -3,6 +3,7 @@ package note
 import (
 	"encoding/json"
 	"fmt"
+	"redbook/internal/pkg/redis"
 	"time"
 
 	"redbook/internal/middleware"
@@ -169,4 +170,19 @@ func (s *NoteService) create(c *gin.Context, req *CreateNoteRequest, status int8
 	}
 
 	return noteID, nil
+}
+func (s *NoteService) selectByNoteId(ctx *gin.Context, noteId int64) (*NoteDetailResponse, error) {
+	// TODO 完成查询笔记详情接口
+	exists, err := redis.Client.BFExists(ctx, redis.NOTEISEXISTBLOOM, noteId).Result()
+	if err != nil {
+		return nil, err
+	}
+	// 布隆过滤器中不存在，说明是真的不存在，直接返回
+	if !exists {
+		return nil, errcode.ErrNoteNotFound
+	}
+	// 查询缓存中是否存在
+	// 查询笔记详情
+	//redis.Client.Get()
+	return nil, errcode.ErrNoteNotFound
 }

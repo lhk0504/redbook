@@ -4,17 +4,18 @@ package consumer
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"log"
 	"math/rand"
 	"time"
 
 	"redbook/internal/note"
+	"redbook/internal/pkg/cache"
 	"redbook/internal/pkg/redis"
 
 	"github.com/apache/rocketmq-client-go/v2"
 	"github.com/apache/rocketmq-client-go/v2/consumer"
 	"github.com/apache/rocketmq-client-go/v2/primitive"
+	goredis "github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
 
@@ -96,14 +97,22 @@ func (ac *AuditConsumer) process(ctx context.Context, msg *primitive.MessageExt)
 		return nil // 查询失败不重试
 	}
 
-	// 3. 查询笔记计数
+	// 3. 查询作者信息（用于用户缓存预热）
+	var author struct {
+		UID      string
+		Nickname string
+		Avatar   string
+	}
+	ac.db.Table("t_user").Where("id = ?", n.UserID).Select("uid", "nickname", "avatar").Scan(&author)
+
+	// 5. 查询笔记计数
 	var nc note.NoteCount
 	ac.db.First(&nc, payload.NoteID)
 
-	// 4. 写入 Redis 缓存预热（note:{user_id}:{note_id} Hash）
+	// 6. 写入 Redis 缓存预热（note:{note_id} Hash）
 	// TTL = 12h + 随机 0~30min，防止缓存雪崩
-	noteKey := fmt.Sprintf("note:%d:%d", payload.UserID, payload.NoteID)
-	ttl := 12*time.Hour + time.Duration(rand.Intn(30))*time.Minute
+	noteKey := cache.NoteKey(payload.NoteID)
+	ttl := cache.NoteTTL + time.Duration(rand.Intn(int(cache.NoteTTLJitter/time.Minute)))*time.Minute
 	pipe := redis.Client.Pipeline()
 
 	pipe.HSet(ctx, noteKey, map[string]interface{}{
@@ -114,8 +123,6 @@ func (ac *AuditConsumer) process(ctx context.Context, msg *primitive.MessageExt)
 		"images":        string(mustMarshal(n.Images)),
 		"tags":          string(mustMarshal(n.Tags)),
 		"type":          n.Type,
-		"status":        n.Status,
-		"visibility":    n.Visibility,
 		"city":          n.City,
 		"created_at":    n.CreatedAt.Format(time.RFC3339),
 		"like_count":    nc.LikeCount,
@@ -125,12 +132,33 @@ func (ac *AuditConsumer) process(ctx context.Context, msg *primitive.MessageExt)
 	})
 	pipe.Expire(ctx, noteKey, ttl)
 
+	// 5. 写入用户笔记索引 ZSet（score=审核通过时间戳，member=note_id）
+	userNotesKey := cache.UserNotesKey(n.UserID)
+	pipe.ZAdd(ctx, userNotesKey, goredis.Z{
+		Score:  float64(time.Now().UnixNano()),
+		Member: n.ID,
+	})
+
+	// 6. 写入用户信息缓存（user:{uid} Hash）
+	if author.UID != "" {
+		userKey := cache.UserKey(author.UID)
+		pipe.HSet(ctx, userKey, map[string]interface{}{
+			"uid":      author.UID,
+			"nickname": author.Nickname,
+			"avatar":   author.Avatar,
+		})
+		pipe.Expire(ctx, userKey, cache.UserTTL)
+	}
+
+	// 7. 写入 Bloom Filter（标记笔记存在，用于查询时拦截穿透）
+	pipe.BFAdd(ctx, redis.NOTEISEXISTBLOOM, n.ID)
+
 	if _, err := pipe.Exec(ctx); err != nil {
 		log.Printf("[Audit-Consumer] cache warm error: id=%d err=%v", payload.NoteID, err)
 		// 缓存写入失败不影响业务，只记日志
 	}
 
-	log.Printf("[Audit-Consumer] note %d audit passed + cached", payload.NoteID)
+	log.Printf("[Audit-Consumer] note %d audit passed, cached + indexed + bloom", payload.NoteID)
 	return nil
 }
 

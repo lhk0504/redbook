@@ -26,3 +26,13 @@ type LoginResponse struct {
 type RefreshRequest struct {
 	RefreshToken string `json:"refresh_token" binding:"required"` // 登录时返回的 refresh token
 }
+
+// UserInfoResponse 用户公开信息（供其他模块调用）。
+type UserInfoResponse struct {
+	ID       int64  `json:"id"`       // 用户 ID
+	UID      string `json:"uid"`      // 小红书号
+	Nickname string `json:"nickname"` // 昵称
+	Avatar   string `json:"avatar"`   // 头像
+	Gender   int8   `json:"gender"`   // 0未知 1男 2女
+	Bio      string `json:"bio"`      // 个人简介
+}

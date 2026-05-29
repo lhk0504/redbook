@@ -3,6 +3,7 @@ package middleware
 import (
 	"strings"
 
+	"redbook/internal/pkg/cache"
 	"redbook/internal/pkg/errcode"
 	redjwt "redbook/internal/pkg/jwt"
 	"redbook/internal/pkg/redis"
@@ -53,7 +54,7 @@ func Auth() gin.HandlerFunc {
 		}
 
 		// 4. 检查 Redis 白名单：access token 必须存在
-		accessKey := "access:" + claims.UID + ":" + claims.JTI
+		accessKey := cache.AccessKey(claims.UID, claims.JTI)
 		exists, err := redis.Client.Exists(c, accessKey).Result()
 		if err != nil {
 			response.Error(c, errcode.ErrRedis)

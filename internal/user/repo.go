@@ -47,3 +47,26 @@ func (ur *UserRepository) QueryUserByUID(ctx context.Context, uid string) (*User
 func (ur *UserRepository) CreateUser(ctx context.Context, user *User) error {
 	return ur.db.WithContext(ctx).Create(user).Error
 }
+
+// QueryUserByID 根据用户 ID 查询用户。
+// 如果用户不存在，返回 nil, nil。
+func (ur *UserRepository) QueryUserByID(ctx context.Context, id int64) (*User, error) {
+	var user User
+	err := ur.db.WithContext(ctx).Where("id = ?", id).First(&user).Error
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &user, nil
+}
+
+// QueryUsersByIDs 根据用户 ID 列表批量查询用户。
+func (ur *UserRepository) QueryUsersByIDs(ctx context.Context, ids []int64) ([]User, error) {
+	var users []User
+	if err := ur.db.WithContext(ctx).Where("id IN ?", ids).Find(&users).Error; err != nil {
+		return nil, err
+	}
+	return users, nil
+}

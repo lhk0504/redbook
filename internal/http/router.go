@@ -38,15 +38,25 @@ func SetRouter(db *gorm.DB) *gin.Engine {
 
 	// —— note 模块 ————————————————————————————————
 	noteRepo := note.NewNoteRepository(db)
-	noteService := note.NewNoteService(db, noteRepo)
+	noteService := note.NewNoteService(db, noteRepo, &userQuerierAdapter{userService})
 	noteHandler := note.NewNoteHandler(noteService)
 
+	// 公开接口（无需登录）
+	notePublic := r.Group("/api/note")
+	{
+		notePublic.GET("/:id", noteHandler.GetNoteDetail) // 笔记详情
+	}
+
+	// 需要登录的接口
 	noteAuth := r.Group("/api/note", middleware.Auth())
 	{
-		noteAuth.POST("", noteHandler.CreateNote)           // 发布笔记
-		noteAuth.POST("/draft", noteHandler.SaveDraft)      // 保存草稿
+		noteAuth.POST("", noteHandler.CreateNote)              // 发布笔记
+		noteAuth.POST("/draft", noteHandler.SaveDraft)         // 保存草稿
 		noteAuth.PUT("/:id/publish", noteHandler.PublishDraft) // 草稿转发布
 	}
+
+	// 用户笔记列表（公开接口）
+	r.GET("/api/user/:uid/notes", noteHandler.GetUserNotes)
 
 	return r
 }

@@ -81,14 +81,16 @@ func main() {
 	// 8. 初始化路由
 	r := http.SetRouter(db)
 
-	// 9. 启动 HTTP 服务（阻塞）
+	// 9. 启动 HTTP 服务（非阻塞）
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)
 	fmt.Printf("server starting on http://127.0.0.1%s\n", addr)
-	if err := r.Run(addr); err != nil {
-		log.Fatalf("server startup failed: %v", err)
-	}
+	go func() {
+		if err := r.Run(addr); err != nil {
+			log.Fatalf("server startup failed: %v", err)
+		}
+	}()
 
-	// 10. 优雅关闭：收到 SIGINT/SIGTERM 时 cancel worker
+	// 10. 优雅关闭：收到 SIGINT/SIGTERM 时 cancel worker 并退出
 	quit := make(chan os.Signal, 1)
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit

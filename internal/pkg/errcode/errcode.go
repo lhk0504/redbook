@@ -68,7 +68,7 @@ var (
 
 	// ---------- 业务错误 102xx ----------
 	// 用户相关
-	ErrUserExist        = New(10201, "user is existed", http.StatusNotFound)
+	ErrUserExist        = New(10225, "user is existed", http.StatusConflict)
 	ErrUserNotFound     = New(10201, "user not found", http.StatusNotFound)                              // 用户不存在
 	ErrUserExists       = New(10202, "phone already registered", http.StatusConflict)                    // 手机号已注册
 	ErrPasswordWrong    = New(10203, "wrong password", http.StatusUnauthorized)                          // 密码错误

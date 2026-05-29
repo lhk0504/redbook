@@ -71,7 +71,7 @@ func (us *UserService) Login(ctx context.Context, phone, password string) (*Logi
 	}
 
 	// 3. 签发双 token
-	pair, accessClaims, refreshClaims, err := jwt.CreateTokenPair(u.UID, u.Phone)
+	pair, accessClaims, refreshClaims, err := jwt.CreateTokenPair(u.ID, u.UID, u.Phone)
 	if err != nil {
 		return nil, errcode.ErrInternal
 	}
@@ -119,7 +119,7 @@ func (us *UserService) Refresh(ctx context.Context, refreshTokenStr string) (*Lo
 	pipe.Del(ctx, refreshKey)
 
 	// 4. 签发新的双 token
-	pair, accessClaims, refreshClaims, err := jwt.CreateTokenPair(claims.UID, claims.Phone)
+	pair, accessClaims, refreshClaims, err := jwt.CreateTokenPair(claims.UserID, claims.UID, claims.Phone)
 	if err != nil {
 		return nil, errcode.ErrInternal
 	}
@@ -194,10 +194,8 @@ func (us *UserService) GetUserByUID(ctx context.Context, uid string) (*UserInfoR
 // 供其他模块（如 note 模块获取作者信息）调用。
 // 用户不存在时返回 nil, nil。
 func (us *UserService) GetUserByID(ctx context.Context, id int64) (*UserInfoResponse, error) {
-	uid := strconv.FormatInt(id, 10)
-
 	// 1. 查缓存
-	cached, err := redis.Client.HGetAll(ctx, cache.UserKey(uid)).Result()
+	cached, err := redis.Client.HGetAll(ctx, cache.UserKey(id)).Result()
 	if err == nil && len(cached) > 0 {
 		return parseUserCache(cached, id), nil
 	}
@@ -237,18 +235,13 @@ func (us *UserService) GetUsersByIDs(ctx context.Context, ids []int64) ([]*UserI
 	}
 
 	// 1. 批量查缓存
-	uidStrs := make([]string, len(ids))
-	for i, id := range ids {
-		uidStrs[i] = strconv.FormatInt(id, 10)
-	}
-
 	type cacheResult struct {
 		data map[string]string
 		err  error
 	}
 	cacheResults := make([]cacheResult, len(ids))
-	for i, uid := range uidStrs {
-		data, err := redis.Client.HGetAll(ctx, cache.UserKey(uid)).Result()
+	for i, id := range ids {
+		data, err := redis.Client.HGetAll(ctx, cache.UserKey(id)).Result()
 		cacheResults[i] = cacheResult{data: data, err: err}
 	}
 
@@ -301,7 +294,7 @@ func (us *UserService) GetUsersByIDs(ctx context.Context, ids []int64) ([]*UserI
 
 // warmUserCache 将用户信息写入 Redis Hash 缓存，TTL = 24h。
 func warmUserCache(ctx context.Context, resp *UserInfoResponse) {
-	key := cache.UserKey(resp.UID)
+	key := cache.UserKey(resp.ID)
 	redis.Client.HSet(ctx, key, map[string]interface{}{
 		"id":       resp.ID,
 		"uid":      resp.UID,

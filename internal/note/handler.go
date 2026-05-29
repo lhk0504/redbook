@@ -55,13 +55,13 @@ func (h *NoteHandler) GetUserNotes(c *gin.Context) {
 	// uid 是小红书号，需要先查 user_id
 	// 这里直接用 uid 作为 user_id（Snowflake ID 也是 int64）
 	// 如果 uid 是短字符串号，需要先查 t_user 表转换
-	uidInt, err := strconv.ParseInt(uid, 10, 64)
+	userID, err := strconv.ParseInt(uid, 10, 64)
 	if err != nil {
 		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid uid")
 		return
 	}
 
-	notes, nextCursor, hasMore, err := h.noteService.GetUserNotes(c, uidInt, cursor, limit)
+	notes, nextCursor, hasMore, err := h.noteService.GetUserNotes(c, userID, cursor, limit)
 	if err != nil {
 		if e, ok := err.(*errcode.Error); ok {
 			response.Error(c, e)

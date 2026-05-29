@@ -78,7 +78,7 @@ func (s *NoteService) DraftToPublish(c *gin.Context, noteID int64) error {
 	}
 
 	// 更新状态：草稿(0) → 审核中(1)
-	if err := s.noteRepo.UpdateNoteStatus(c, noteID, claims.UserID(), StatusDraft, StatusAuditing); err != nil {
+	if err := s.noteRepo.UpdateNoteStatus(c, noteID, claims.UserID, StatusDraft, StatusAuditing); err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return errcode.ErrNoteNotFound
 		}
@@ -88,7 +88,7 @@ func (s *NoteService) DraftToPublish(c *gin.Context, noteID int64) error {
 	// 写本地消息表触发异步处理
 	payload, _ := json.Marshal(map[string]interface{}{
 		"note_id": noteID,
-		"user_id": claims.UserID(),
+		"user_id": claims.UserID,
 		"action":  "publish",
 	})
 	msg := &mq.LocalMessage{
@@ -131,7 +131,7 @@ func (s *NoteService) create(c *gin.Context, req *CreateNoteRequest, status int8
 	noteID := snowflake.GenID()
 	note := &Note{
 		ID:         noteID,
-		UserID:     claims.UserID(),
+		UserID:     claims.UserID,
 		Title:      req.Title,
 		Content:    req.Content,
 		Images:     JSONStrings(req.Images),
@@ -254,8 +254,8 @@ func (s *NoteService) GetNoteDetail(ctx *gin.Context, noteID int64) (*NoteDetail
 //	uid:    目标用户 ID
 //	cursor: 游标（上一页最后一条的 noteID，首页传 0）
 //	limit:  每页数量
-func (s *NoteService) GetUserNotes(ctx *gin.Context, uid int64, cursor int64, limit int) ([]*NoteDetailResponse, int64, bool, error) {
-	zsetKey := cache.UserNotesKey(uid)
+func (s *NoteService) GetUserNotes(ctx *gin.Context, userID int64, cursor int64, limit int) ([]*NoteDetailResponse, int64, bool, error) {
+	zsetKey := cache.UserNotesKey(userID)
 
 	var noteIDStrs []string
 	var err error
@@ -318,10 +318,10 @@ func (s *NoteService) getNoteFromCache(ctx context.Context, noteID int64) (*Note
 	}
 
 	// 2. 通过 UserQuerier 获取用户信息（UserService 内部处理缓存）
-	uidStr := noteData["user_id"]
+	userIDStr := noteData["user_id"]
 	var author *UserInfoBrief
-	if uidInt, parseErr := strconv.ParseInt(uidStr, 10, 64); parseErr == nil {
-		author, _ = s.userQ.GetUserByID(ctx, uidInt)
+	if userID, parseErr := strconv.ParseInt(userIDStr, 10, 64); parseErr == nil {
+		author, _ = s.userQ.GetUserByID(ctx, userID)
 	}
 
 	// 3. 组装响应

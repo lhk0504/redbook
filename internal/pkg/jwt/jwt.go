@@ -21,16 +21,11 @@ import (
 // Claims 自定义 JWT 声明，嵌入标准声明。
 // JTI 用于 Redis 白名单校验（EXISTS access|refresh:{uid}:{jti}）。
 type Claims struct {
-	JTI   string `json:"jti"`   // JWT ID，Redis 白名单的 key 组成部分
-	UID   string `json:"uid"`   // 用户 RedBook 号
-	Phone string `json:"phone"` // 手机号
+	JTI      string `json:"jti"`      // JWT ID，Redis 白名单的 key 组成部分
+	UserID   int64  `json:"user_id"` // 用户 Snowflake ID（内部主标识）
+	UID      string `json:"uid"`     // 用户小红书号（对外展示）
+	Phone    string `json:"phone"`   // 手机号
 	jwt.RegisteredClaims
-}
-
-// UserID 将 UID（字符串）转换为 int64（Snowflake ID），供业务层使用。
-func (c *Claims) UserID() int64 {
-	id, _ := strconv.ParseInt(c.UID, 10, 64)
-	return id
 }
 
 // TokenPair 登录 / 刷新后返回的 token 对。
@@ -41,25 +36,25 @@ type TokenPair struct {
 }
 
 // CreateAccessToken 生成 access token（短有效期）。
-func CreateAccessToken(uid, phone string) (string, *Claims, error) {
+func CreateAccessToken(userID int64, uid, phone string) (string, *Claims, error) {
 	cfg := config.Conf.JWT
-	return create(uid, phone, cfg.AccessSecret, time.Duration(cfg.AccessExpire)*time.Minute)
+	return create(userID, uid, phone, cfg.AccessSecret, time.Duration(cfg.AccessExpire)*time.Minute)
 }
 
 // CreateRefreshToken 生成 refresh token（长有效期）。
-func CreateRefreshToken(uid, phone string) (string, *Claims, error) {
+func CreateRefreshToken(userID int64, uid, phone string) (string, *Claims, error) {
 	cfg := config.Conf.JWT
-	return create(uid, phone, cfg.RefreshSecret, time.Duration(cfg.RefreshExpire)*time.Minute)
+	return create(userID, uid, phone, cfg.RefreshSecret, time.Duration(cfg.RefreshExpire)*time.Minute)
 }
 
 // CreateTokenPair 同时生成 access + refresh token 对。
-func CreateTokenPair(uid, phone string) (*TokenPair, *Claims, *Claims, error) {
-	accessToken, accessClaims, err := CreateAccessToken(uid, phone)
+func CreateTokenPair(userID int64, uid, phone string) (*TokenPair, *Claims, *Claims, error) {
+	accessToken, accessClaims, err := CreateAccessToken(userID, uid, phone)
 	if err != nil {
 		return nil, nil, nil, err
 	}
 
-	refreshToken, refreshClaims, err := CreateRefreshToken(uid, phone)
+	refreshToken, refreshClaims, err := CreateRefreshToken(userID, uid, phone)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -86,18 +81,19 @@ func ParseRefreshToken(tokenString string) (*Claims, error) {
 // create 签发一个 JWT token。
 // secret：签名密钥；ttl：有效期。
 // 每个 token 自动生成唯一 jti，用于 Redis 白名单追踪。
-func create(uid, phone, secret string, ttl time.Duration) (string, *Claims, error) {
+func create(userID int64, uid, phone, secret string, ttl time.Duration) (string, *Claims, error) {
 	now := time.Now()
 	claims := &Claims{
-		JTI:   uuid.NewString(),
-		UID:   uid,
-		Phone: phone,
+		JTI:      uuid.NewString(),
+		UserID:   userID,
+		UID:      uid,
+		Phone:    phone,
 		RegisteredClaims: jwt.RegisteredClaims{
 			ExpiresAt: jwt.NewNumericDate(now.Add(ttl)),
 			IssuedAt:  jwt.NewNumericDate(now),
 			NotBefore: jwt.NewNumericDate(now),
 			Issuer:    "redbook",
-			Subject:   uid,
+			Subject:   strconv.FormatInt(userID, 10),
 		},
 	}
 

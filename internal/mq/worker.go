@@ -9,7 +9,16 @@ import (
 	"redbook/internal/mq/producer"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
+
+// silentDB 返回一个关闭 SQL 日志的 GORM 实例，避免轮询时每秒刷一条 SQL 日志。
+// 仅影响本实例的查询，不影响原始 db 的其他调用方。
+func silentDB(db *gorm.DB) *gorm.DB {
+	return db.Session(&gorm.Session{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+}
 
 // StartWorker 启动后台轮询 goroutine，每秒扫描一次本地消息表。
 //
@@ -25,13 +34,15 @@ func StartWorker(ctx context.Context, db *gorm.DB, prod producer.Producer) {
 	ticker := time.NewTicker(1 * time.Second)
 	defer ticker.Stop()
 
+	sdb := silentDB(db) // 轮询查询关闭 SQL 日志
+
 	for {
 		select {
 		case <-ctx.Done():
 			log.Println("[MQ-Worker] stopped")
 			return
 		case <-ticker.C:
-			poll(ctx, db, prod)
+			poll(ctx, sdb, prod)
 		}
 	}
 }

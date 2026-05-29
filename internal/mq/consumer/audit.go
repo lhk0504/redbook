@@ -15,6 +15,7 @@ import (
 	"github.com/apache/rocketmq-client-go/v2"
 	"github.com/apache/rocketmq-client-go/v2/consumer"
 	"github.com/apache/rocketmq-client-go/v2/primitive"
+	"github.com/apache/rocketmq-client-go/v2/rlog"
 	goredis "github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
@@ -33,6 +34,9 @@ type AuditConsumer struct {
 // NewAuditConsumer 创建并启动审核消费者。
 func NewAuditConsumer(db *gorm.DB, nameServer string) (*AuditConsumer, error) {
 	ac := &AuditConsumer{db: db}
+
+	// 关闭 RocketMQ 客户端的 info 级别日志（避免每秒刷 offset 提交日志）
+	rlog.SetLogLevel("warn")
 
 	c, err := rocketmq.NewPushConsumer(
 		consumer.WithNameServer([]string{nameServer}),
@@ -139,16 +143,15 @@ func (ac *AuditConsumer) process(ctx context.Context, msg *primitive.MessageExt)
 		Member: n.ID,
 	})
 
-	// 6. 写入用户信息缓存（user:{uid} Hash）
-	if author.UID != "" {
-		userKey := cache.UserKey(author.UID)
-		pipe.HSet(ctx, userKey, map[string]interface{}{
-			"uid":      author.UID,
-			"nickname": author.Nickname,
-			"avatar":   author.Avatar,
-		})
-		pipe.Expire(ctx, userKey, cache.UserTTL)
-	}
+	// 6. 写入用户信息缓存（user:{id} Hash）
+	userKey := cache.UserKey(n.UserID)
+	pipe.HSet(ctx, userKey, map[string]interface{}{
+		"id":       n.UserID,
+		"uid":      author.UID,
+		"nickname": author.Nickname,
+		"avatar":   author.Avatar,
+	})
+	pipe.Expire(ctx, userKey, cache.UserTTL)
 
 	// 7. 写入 Bloom Filter（标记笔记存在，用于查询时拦截穿透）
 	pipe.BFAdd(ctx, redis.NOTEISEXISTBLOOM, n.ID)

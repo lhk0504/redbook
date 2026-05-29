@@ -70,8 +70,8 @@ func UserNotesKey(userID int64) string {
 // ============================================================
 
 // UserKey 用户信息缓存 key。
-// 格式：user:{uid}
+// 格式：user:{user_id}（使用 Snowflake ID，非小红书号）
 // TTL：UserTTL
-func UserKey(uid string) string {
-	return fmt.Sprintf("user:%s", uid)
+func UserKey(userID int64) string {
+	return fmt.Sprintf("user:profile:%d", userID)
 }

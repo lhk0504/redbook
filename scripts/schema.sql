@@ -109,18 +109,20 @@ CREATE TABLE `t_note_topic` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='笔记-话题关联表';
 
 -- -----------------------------------------------------
--- 10. 点赞表
+-- 10. 点赞表（逻辑删除）
 -- -----------------------------------------------------
 CREATE TABLE `t_like` (
   `id`         BIGINT   NOT NULL COMMENT 'Snowflake ID',
   `user_id`    BIGINT   NOT NULL COMMENT '用户ID',
   `note_id`    BIGINT   NOT NULL COMMENT '笔记ID',
+  `is_deleted` TINYINT  NOT NULL DEFAULT 0 COMMENT '0正常 1已取消',
   `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_note` (`user_id`, `note_id`),
+  UNIQUE KEY `uk_user_note` (`user_id`, `note_id`, `is_deleted`),
   KEY `idx_note` (`note_id`, `created_at`),
   KEY `idx_user` (`user_id`, `created_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='点赞表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='点赞表（逻辑删除）';
 
 -- -----------------------------------------------------
 -- 11. 收藏夹表

@@ -73,13 +73,20 @@ func main() {
 	}
 	defer auditConsumer.Shutdown()
 
+	// 7.1 启动点赞 Consumer（监听 interaction topic，异步写 t_like 表）
+	likeConsumer, err := consumer.NewLikeConsumer(db, cfg.RocketMQ.NameServer)
+	if err != nil {
+		log.Fatalf("init like consumer failed: %v", err)
+	}
+	defer likeConsumer.Shutdown()
+
 	// 8. 启动后台 worker（轮询本地消息表 → 发送到 MQ）
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go mq.StartWorker(ctx, db, prod)
 
 	// 8. 初始化路由
-	r := http.SetRouter(db)
+	r := http.SetRouter(db, prod)
 
 	// 9. 启动 HTTP 服务（非阻塞）
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)

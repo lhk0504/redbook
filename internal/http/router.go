@@ -3,7 +3,9 @@ package http
 import (
 	"log"
 
+	"redbook/internal/interaction"
 	"redbook/internal/middleware"
+	"redbook/internal/mq/producer"
 	"redbook/internal/note"
 	"redbook/internal/user"
 
@@ -12,8 +14,8 @@ import (
 )
 
 // SetRouter 初始化所有模块的路由。
-// db 已连接的 GORM 实例，内部按模块垂直切片组装 handler/service/repo。
-func SetRouter(db *gorm.DB) *gin.Engine {
+// db 已连接的 GORM 实例，prod 为 MQ 生产者，内部按模块垂直切片组装 handler/service/repo。
+func SetRouter(db *gorm.DB, prod producer.Producer) *gin.Engine {
 	r := gin.Default()
 	if err := r.SetTrustedProxies(nil); err != nil {
 		log.Printf("SetTrustedProxies failed: %v", err)
@@ -57,6 +59,16 @@ func SetRouter(db *gorm.DB) *gin.Engine {
 
 	// 用户笔记列表（公开接口）
 	r.GET("/api/user/:uid/notes", noteHandler.GetUserNotes)
+
+	// —— interaction 模块 ————————————————————————————————
+	likeService := interaction.NewLikeService(db, prod)
+	likeHandler := interaction.NewLikeHandler(likeService)
+
+	likeAuth := r.Group("/api/like", middleware.Auth())
+	{
+		likeAuth.POST("", likeHandler.Like)          // 点赞/取消点赞
+		likeAuth.POST("/status", likeHandler.IsLiked) // 是否已点赞
+	}
 
 	return r
 }

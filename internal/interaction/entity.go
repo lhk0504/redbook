@@ -23,13 +23,17 @@ import (
 )
 
 // Like 点赞记录，映射 t_like 表。
-// uk_user_note 唯一索引保证同一用户对同一笔记只能点赞一次（幂等）。
-// 已点赞时重复请求应静默视为成功（INSERT IGNORE）。
+// 逻辑删除：取消赞时设置 is_deleted=1，不物理删除。
+// uk_user_note 唯一索引包含 is_deleted，保证：
+//   - 未删除时同一用户对同一笔记只能点赞一次
+//   - 逻辑删除后 is_deleted=1，不与新记录冲突，允许重新点赞
 type Like struct {
-	ID        int64     `gorm:"column:id;primaryKey"                                           json:"id"`
-	UserID    int64     `gorm:"column:user_id;uniqueIndex:uk_user_note;not null"               json:"user_id"`    // 点赞用户 ID
-	NoteID    int64     `gorm:"column:note_id;uniqueIndex:uk_user_note;index:idx_note;not null" json:"note_id"`    // 被点赞笔记 ID
-	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime"                               json:"created_at"`
+	ID        int64     `gorm:"column:id;primaryKey"                                                   json:"id"`
+	UserID    int64     `gorm:"column:user_id;uniqueIndex:uk_user_note;not null"                       json:"user_id"`     // 点赞用户 ID
+	NoteID    int64     `gorm:"column:note_id;uniqueIndex:uk_user_note;index:idx_note;not null"        json:"note_id"`     // 被点赞笔记 ID
+	IsDeleted int8      `gorm:"column:is_deleted;uniqueIndex:uk_user_note;default:0"                   json:"-"`           // 0正常 1已取消
+	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime"                                       json:"created_at"`
+	UpdatedAt time.Time `gorm:"column:updated_at;autoUpdateTime"                                       json:"updated_at"`
 }
 
 func (Like) TableName() string {
@@ -42,7 +46,7 @@ func (Like) TableName() string {
 type CollectFolder struct {
 	ID        int64     `gorm:"column:id;primaryKey"                        json:"id"`
 	UserID    int64     `gorm:"column:user_id;index:idx_user;not null"      json:"user_id"`   // 所有者 ID
-	Name      string    `gorm:"column:name;size:64;default:'默认收藏夹'"        json:"name"`      // 收藏夹名称
+	Name      string    `gorm:"column:name;size:64;default:'默认收藏夹'"        json:"name"`  // 收藏夹名称
 	IsPublic  int8      `gorm:"column:is_public;default:1"                  json:"is_public"` // 1公开 0私密
 	Count     uint      `gorm:"column:count;default:0"                      json:"count"`     // 收藏夹内笔记数量
 	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime"            json:"created_at"`
@@ -78,13 +82,13 @@ func (Collect) TableName() string {
 // 暂不支持评论点赞功能。
 type Comment struct {
 	ID        int64     `gorm:"column:id;primaryKey"                                             json:"id"`
-	NoteID    int64     `gorm:"column:note_id;index:idx_note_parent;not null"                    json:"note_id"`    // 所属笔记 ID
-	UserID    int64     `gorm:"column:user_id;index:idx_user;not null"                           json:"user_id"`    // 评论者 ID
-	ParentID  int64     `gorm:"column:parent_id;index:idx_note_parent;default:0"                 json:"parent_id"`  // 根评论 ID，0 表示自己就是根
-	ReplyTo   int64     `gorm:"column:reply_to;default:0"                                        json:"reply_to"`   // 回复目标评论 ID
-	ReplyUID  int64     `gorm:"column:reply_uid;default:0"                                       json:"reply_uid"`  // 回复目标用户 ID
-	Content   string    `gorm:"column:content;size:1000;not null"                                json:"content"`    // 评论内容（最大 1000 字符）
-	Status    int8      `gorm:"column:status;default:1"                                          json:"status"`     // 1正常 2删除
+	NoteID    int64     `gorm:"column:note_id;index:idx_note_parent;not null"                    json:"note_id"`   // 所属笔记 ID
+	UserID    int64     `gorm:"column:user_id;index:idx_user;not null"                           json:"user_id"`   // 评论者 ID
+	ParentID  int64     `gorm:"column:parent_id;index:idx_note_parent;default:0"                 json:"parent_id"` // 根评论 ID，0 表示自己就是根
+	ReplyTo   int64     `gorm:"column:reply_to;default:0"                                        json:"reply_to"`  // 回复目标评论 ID
+	ReplyUID  int64     `gorm:"column:reply_uid;default:0"                                       json:"reply_uid"` // 回复目标用户 ID
+	Content   string    `gorm:"column:content;size:1000;not null"                                json:"content"`   // 评论内容（最大 1000 字符）
+	Status    int8      `gorm:"column:status;default:1"                                          json:"status"`    // 1正常 2删除
 	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime"                                 json:"created_at"`
 }
 

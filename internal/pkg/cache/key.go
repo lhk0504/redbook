@@ -56,6 +56,9 @@ func RefreshKey(uid, jti string) string {
 func NoteKey(noteID int64) string {
 	return fmt.Sprintf("note:%d", noteID)
 }
+func NoteLikeUserSZSet(noteId int64) string {
+	return fmt.Sprintf("note:liked:%d", noteId)
+}
 
 // UserNotesKey 用户笔记索引 ZSet key。
 // 格式：user:notes:{user_id}
@@ -74,4 +77,7 @@ func UserNotesKey(userID int64) string {
 // TTL：UserTTL
 func UserKey(userID int64) string {
 	return fmt.Sprintf("user:profile:%d", userID)
+}
+func UserLikeNoteZSet(userId int64) string {
+	return fmt.Sprintf("user:liked:%d", userId)
 }

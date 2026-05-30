@@ -1,434 +1,514 @@
 # RedBook — 仿小红书分布式图文社交系统设计文档
 
-## 一、技术栈
+## 一、项目概述
 
-| 层级 | 技术 | 说明 |
+RedBook 是一个仿小红书的分布式图文社交系统，支持笔记发布、互动（点赞/收藏/评论）、社交（关注/拉黑）、Feed 流、搜索等功能。
+
+**核心目标**：高并发、高可用、高可靠性。
+
+**架构风格**：单体应用 + 垂直切片模块化，模块间通过接口解耦，为未来拆分微服务预留扩展性。
+
+---
+
+## 二、技术栈
+
+| 层级 | 技术 | 用途 |
 |------|------|------|
 | Web 框架 | Gin | 路由、中间件、参数校验 |
-| ORM | GORM | MySQL 操作，软删除，自动迁移 |
+| ORM | GORM | MySQL 操作、软删除、自动迁移 |
 | 数据库 | MySQL 8.0 | 持久化存储 |
-| 缓存 | Redis 7 | 热数据缓存、计数器、Feed 流、分布式锁 |
+| 缓存 | Redis 7 + RedisBloom | 热数据缓存、计数器、Feed 流、布隆过滤器 |
 | 消息队列 | RocketMQ | 异步解耦、最终一致性 |
-| 搜索引擎 | Meilisearch | 笔记/用户/话题全文检索（轻量易部署） |
-| 对象存储 | MinIO | 图片/视频存储，兼容 S3 协议 |
-| 认证 | JWT + Redis | 双 token（access+refresh），支持主动踢下线 |
+| 搜索引擎 | Meilisearch | 全文检索（待接入） |
+| 对象存储 | MinIO | 图片/视频存储（待接入） |
+| 认证 | JWT 双 Token + Redis 白名单 | access(30min) + refresh(7d)，支持主动踢下线 |
 | ID 生成 | Snowflake | 分布式唯一 ID，避免自增暴露业务量 |
-| 参数校验 | go-playground/validator | 结构体 tag 校验 |
-| 配置管理 | Viper | 多环境配置，支持热加载 |
-| 日志 | Zap | 结构化日志，高性能 |
-| API 文档 | Swagger (swaggo) | 自动生成 OpenAPI 文档 |
-| 限流 | Redis 令牌桶 | 接口级限流，防刷 |
+| 日志 | Zap + Lumberjack | 结构化日志 + 日志轮转 |
+| 配置 | Viper | 多环境 YAML 配置 + 热加载 |
+| Lua 脚本 | Redis Lua | 点赞/取消赞原子操作 |
+| 请求合并 | singleflight | 防止缓存击穿 |
 
 ---
 
-## 二、功能模块
+## 三、架构设计
 
-### 2.1 核心功能
-
-| 模块 | 功能点 |
-|------|--------|
-| 用户 | 注册(手机号+验证码)、密码登录、Token刷新、个人主页、编辑资料 |
-| 笔记 | 发布图文(多图+正文+标签+话题)、编辑、删除、草稿箱、定时发布 |
-| 互动 | 点赞、收藏(支持收藏夹)、评论(楼中楼)、转发 |
-| 社交 | 关注/取关、粉丝列表、互关好友、拉黑 |
-| Feed | 发现页(推荐流)、关注页(时间线)、同城、话题聚合 |
-| 搜索 | 笔记搜索、用户搜索、话题搜索、搜索建议、热搜榜 |
-| 通知 | 点赞/评论/关注/系统通知，未读计数，已读标记 |
-| 审核 | 文本敏感词过滤、图片审核(预留接口)、举报 |
-
-### 2.2 辅助功能
-
-| 模块 | 功能点 |
-|------|--------|
-| 图片处理 | 上传 → 缩略图 → 水印 → CDN分发 |
-| 热榜 | 浏览/点赞/评论加权热度排行 |
-| 浏览历史 | Redis ZSet 保留最近500条 |
-| 黑名单 | 拉黑后互不可见，不推荐 |
-
----
-
-## 三、数据库设计（MySQL）
-
-> **设计原则：**
-> - 主键使用 Snowflake BIGINT，不依赖 auto_increment
-> - GORM 软删除（deleted_at）
-> - 计数独立成表，MQ 异步更新，避免热点行锁
-> - 表名加 `t_` 前缀，避免 MySQL 保留字冲突
-
-### 3.1 用户表 `t_user`
-
-```sql
-CREATE TABLE `t_user` (
-  `id`         BIGINT       NOT NULL COMMENT 'Snowflake ID',
-  `uid`        VARCHAR(32)  NOT NULL COMMENT '小红书号',
-  `nickname`   VARCHAR(64)  NOT NULL DEFAULT '',
-  `avatar`     VARCHAR(512) NOT NULL DEFAULT '',
-  `gender`     TINYINT      NOT NULL DEFAULT 0 COMMENT '0未知 1男 2女',
-  `birthday`   DATE         DEFAULT NULL,
-  `bio`        VARCHAR(255) NOT NULL DEFAULT '',
-  `phone`      VARCHAR(20)  NOT NULL DEFAULT '',
-  `password`   VARCHAR(128) NOT NULL DEFAULT '' COMMENT 'bcrypt',
-  `status`     TINYINT      NOT NULL DEFAULT 1 COMMENT '1正常 2禁用 3注销',
-  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` DATETIME     DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_uid` (`uid`),
-  UNIQUE KEY `uk_phone` (`phone`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.2 用户计数表 `t_user_count`
-
-```sql
-CREATE TABLE `t_user_count` (
-  `user_id`         BIGINT       NOT NULL,
-  `note_count`      INT UNSIGNED NOT NULL DEFAULT 0,
-  `follower_count`  INT UNSIGNED NOT NULL DEFAULT 0,
-  `following_count` INT UNSIGNED NOT NULL DEFAULT 0,
-  `liked_count`     INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '获赞总数',
-  `collected_count` INT UNSIGNED NOT NULL DEFAULT 0 COMMENT '被收藏总数',
-  `updated_at`      DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`user_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.3 笔记表 `t_note`
-
-```sql
-CREATE TABLE `t_note` (
-  `id`         BIGINT       NOT NULL COMMENT 'Snowflake ID',
-  `user_id`    BIGINT       NOT NULL,
-  `title`      VARCHAR(128) NOT NULL DEFAULT '',
-  `content`    TEXT         NOT NULL,
-  `type`       TINYINT      NOT NULL DEFAULT 1 COMMENT '1图文 2视频',
-  `status`     TINYINT      NOT NULL DEFAULT 0 COMMENT '0草稿 1审核中 2已发布 3违规',
-  `visibility` TINYINT      NOT NULL DEFAULT 1 COMMENT '1公开 2仅自己',
-  `longitude`  DECIMAL(10,7) DEFAULT NULL,
-  `latitude`   DECIMAL(10,7) DEFAULT NULL,
-  `city`       VARCHAR(64)  NOT NULL DEFAULT '',
-  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  `deleted_at` DATETIME     DEFAULT NULL,
-  PRIMARY KEY (`id`),
-  KEY `idx_user_status` (`user_id`, `status`, `created_at`),
-  KEY `idx_city_created` (`city`, `created_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.4 笔记图片表 `t_note_image`
-
-```sql
-CREATE TABLE `t_note_image` (
-  `id`      BIGINT       NOT NULL,
-  `note_id` BIGINT       NOT NULL,
-  `url`     VARCHAR(512) NOT NULL COMMENT 'MinIO object key',
-  `width`   INT UNSIGNED NOT NULL DEFAULT 0,
-  `height`  INT UNSIGNED NOT NULL DEFAULT 0,
-  `sort`    SMALLINT UNSIGNED NOT NULL DEFAULT 0,
-  PRIMARY KEY (`id`),
-  KEY `idx_note` (`note_id`, `sort`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.5 笔记计数表 `t_note_count`
-
-```sql
-CREATE TABLE `t_note_count` (
-  `note_id`       BIGINT       NOT NULL,
-  `like_count`    INT UNSIGNED NOT NULL DEFAULT 0,
-  `collect_count` INT UNSIGNED NOT NULL DEFAULT 0,
-  `comment_count` INT UNSIGNED NOT NULL DEFAULT 0,
-  `share_count`   INT UNSIGNED NOT NULL DEFAULT 0,
-  `view_count`    BIGINT UNSIGNED NOT NULL DEFAULT 0,
-  `updated_at`    DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-  PRIMARY KEY (`note_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.6 话题表 `t_topic`
-
-```sql
-CREATE TABLE `t_topic` (
-  `id`         BIGINT       NOT NULL,
-  `name`       VARCHAR(64)  NOT NULL,
-  `cover`      VARCHAR(512) NOT NULL DEFAULT '',
-  `note_count` INT UNSIGNED NOT NULL DEFAULT 0,
-  `status`     TINYINT      NOT NULL DEFAULT 1 COMMENT '1正常 2隐藏',
-  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_name` (`name`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.7 笔记-话题关联表 `t_note_topic`
-
-```sql
-CREATE TABLE `t_note_topic` (
-  `id`       BIGINT NOT NULL,
-  `note_id`  BIGINT NOT NULL,
-  `topic_id` BIGINT NOT NULL,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_note_topic` (`note_id`, `topic_id`),
-  KEY `idx_topic` (`topic_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.8 点赞表 `t_like`
-
-```sql
-CREATE TABLE `t_like` (
-  `id`         BIGINT   NOT NULL,
-  `user_id`    BIGINT   NOT NULL,
-  `note_id`    BIGINT   NOT NULL,
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_note` (`user_id`, `note_id`),
-  KEY `idx_note` (`note_id`, `created_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.9 收藏夹表 `t_collect_folder`
-
-```sql
-CREATE TABLE `t_collect_folder` (
-  `id`         BIGINT       NOT NULL,
-  `user_id`    BIGINT       NOT NULL,
-  `name`       VARCHAR(64)  NOT NULL DEFAULT '默认收藏夹',
-  `is_public`  TINYINT      NOT NULL DEFAULT 1 COMMENT '1公开 0私密',
-  `count`      INT UNSIGNED NOT NULL DEFAULT 0,
-  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  KEY `idx_user` (`user_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.10 收藏表 `t_collect`
-
-```sql
-CREATE TABLE `t_collect` (
-  `id`         BIGINT   NOT NULL,
-  `user_id`    BIGINT   NOT NULL,
-  `note_id`    BIGINT   NOT NULL,
-  `folder_id`  BIGINT   NOT NULL DEFAULT 0 COMMENT '所属收藏夹，0为默认',
-  `created_at` DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_note` (`user_id`, `note_id`),
-  KEY `idx_folder` (`folder_id`, `created_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.11 评论表 `t_comment`（楼中楼）
-
-```sql
-CREATE TABLE `t_comment` (
-  `id`         BIGINT        NOT NULL,
-  `note_id`    BIGINT        NOT NULL,
-  `user_id`    BIGINT        NOT NULL,
-  `parent_id`  BIGINT        NOT NULL DEFAULT 0 COMMENT '根评论ID，0=顶级',
-  `reply_to`   BIGINT        NOT NULL DEFAULT 0 COMMENT '回复目标评论ID',
-  `reply_uid`  BIGINT        NOT NULL DEFAULT 0 COMMENT '回复目标用户ID',
-  `content`    VARCHAR(1000) NOT NULL,
-  `like_count` INT UNSIGNED  NOT NULL DEFAULT 0,
-  `status`     TINYINT       NOT NULL DEFAULT 1 COMMENT '1正常 2删除',
-  `created_at` DATETIME      NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  KEY `idx_note_parent` (`note_id`, `parent_id`, `created_at`),
-  KEY `idx_user` (`user_id`, `created_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.12 关注表 `t_follow`
-
-```sql
-CREATE TABLE `t_follow` (
-  `id`          BIGINT   NOT NULL,
-  `user_id`     BIGINT   NOT NULL COMMENT '关注者',
-  `followed_id` BIGINT   NOT NULL COMMENT '被关注者',
-  `created_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_followed` (`user_id`, `followed_id`),
-  KEY `idx_followed` (`followed_id`, `created_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.13 黑名单表 `t_blacklist`
-
-```sql
-CREATE TABLE `t_blacklist` (
-  `id`          BIGINT   NOT NULL,
-  `user_id`     BIGINT   NOT NULL COMMENT '拉黑者',
-  `blocked_id`  BIGINT   NOT NULL COMMENT '被拉黑者',
-  `created_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_blocked` (`user_id`, `blocked_id`),
-  KEY `idx_blocked` (`blocked_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.14 通知表 `t_notification`
-
-```sql
-CREATE TABLE `t_notification` (
-  `id`          BIGINT       NOT NULL,
-  `user_id`     BIGINT       NOT NULL COMMENT '接收者',
-  `sender_id`   BIGINT       NOT NULL DEFAULT 0 COMMENT '触发者，0=系统',
-  `type`        TINYINT      NOT NULL COMMENT '1点赞 2收藏 3评论 4关注 5系统',
-  `target_type` TINYINT      NOT NULL DEFAULT 0 COMMENT '1笔记 2评论',
-  `target_id`   BIGINT       NOT NULL DEFAULT 0,
-  `content`     VARCHAR(255) NOT NULL DEFAULT '',
-  `is_read`     TINYINT      NOT NULL DEFAULT 0,
-  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  KEY `idx_user_read` (`user_id`, `is_read`, `created_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
-### 3.15 举报表 `t_report`
-
-```sql
-CREATE TABLE `t_report` (
-  `id`          BIGINT       NOT NULL,
-  `user_id`     BIGINT       NOT NULL COMMENT '举报人',
-  `target_type` TINYINT      NOT NULL COMMENT '1笔记 2评论 3用户',
-  `target_id`   BIGINT       NOT NULL,
-  `reason`      TINYINT      NOT NULL COMMENT '1垃圾广告 2色情 3违法 4其他',
-  `description` VARCHAR(500) NOT NULL DEFAULT '',
-  `status`      TINYINT      NOT NULL DEFAULT 0 COMMENT '0待处理 1已处理 2已驳回',
-  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  PRIMARY KEY (`id`),
-  KEY `idx_status` (`status`, `created_at`),
-  KEY `idx_target` (`target_type`, `target_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
-```
-
----
-
-## 四、Redis 数据结构设计
-
-| Key 模式 | 类型 | 说明 | TTL |
-|-----------|------|------|-----|
-| `user:{id}` | Hash | 用户基本信息缓存 | 24h |
-| `note:{id}` | Hash | 笔记详情缓存 | 12h |
-| `note:like:{note_id}` | Set | 点赞用户集合(判断是否已赞) | 持久 |
-| `note:count:{note_id}` | Hash | like/collect/comment/view | 持久 |
-| `user:count:{user_id}` | Hash | 用户维度计数 | 持久 |
-| `feed:following:{uid}` | ZSet | 关注时间线(score=时间戳) | 持久，裁剪1000条 |
-| `feed:recommend` | ZSet | 推荐热度池(score=热度分) | 持久，定时刷新 |
-| `hot:rank` | ZSet | 热搜/热榜(score=热度) | 持久，每5min重算 |
-| `user:following:{uid}` | Set | 关注列表(用于判断关系) | 持久 |
-| `user:blacklist:{uid}` | Set | 黑名单列表 | 持久 |
-| `sms:code:{phone}` | String | 短信验证码 | 5min |
-| `sms:limit:{phone}` | String | 发送频率限制 | 1min |
-| `token:black:{jti}` | String | JWT 黑名单(主动登出) | 与token同期 |
-| `note:view:{note_id}` | HyperLogLog | 去重浏览量估算 | 30d |
-| `history:{uid}` | ZSet | 浏览历史(score=时间戳) | 持久，裁剪500条 |
-| `rate:api:{uid}` | String | 接口限流计数 | 滑窗1s |
-| `search:hot` | ZSet | 热搜词(score=搜索量) | 持久，每小时重算 |
-
----
-
-## 五、RocketMQ Topic 设计
-
-| Topic | Producer | Consumer 行为 |
-|-------|----------|---------------|
-| `note_publish` | 笔记发布接口 | 1.同步搜索索引 2.扇出至粉丝Feed 3.更新user_count |
-| `note_audit` | 审核服务 | 更新笔记状态，违规则从Feed移除 |
-| `interaction` | 点赞/收藏/评论接口 | 1.异步更新note_count 2.发送notification |
-| `follow_event` | 关注接口 | 1.更新user_count 2.回填Feed 3.发送notification |
-| `notification` | 各consumer | 写入t_notification + WebSocket推送 |
-| `search_sync` | 笔记CRUD | 增量同步至Meilisearch |
-
-### 消费幂等策略
-
-- 所有消息携带唯一 `msg_key`（如 `like:{user_id}:{note_id}`）
-- Consumer 端通过 Redis `SETNX` 或 DB 唯一键实现幂等去重
-- 消费失败重试3次后进入死信队列，人工介入
-
----
-
-## 六、架构设计要点
-
-### 6.1 Feed 流方案（推拉结合）
+### 3.1 分层架构
 
 ```
-发布笔记 → MQ → Fan-out Consumer
-  ├─ 粉丝数 < 1000：推模式，写入每个粉丝的 feed:following:{uid} ZSet
-  └─ 粉丝数 >= 1000（大V）：不推，读时拉取合并
-用户刷 Feed 时：
-  1. 取自己的 feed:following ZSet（已推送的）
-  2. 拉取关注的大V最新笔记
-  3. 合并排序，分页返回
+┌─────────────────────────────────────────────────┐
+│                   HTTP Router                    │
+│              (internal/http/router.go)           │
+├─────────┬──────────┬──────────┬─────────────────┤
+│  user   │   note   │ interact │  social/feed/.. │
+│ handler │ handler  │ handler  │    handler      │
+├─────────┼──────────┼──────────┼─────────────────┤
+│  user   │   note   │ interact │  social/feed/.. │
+│ service │ service  │ service  │    service      │
+├─────────┼──────────┼──────────┼─────────────────┤
+│  user   │   note   │ interact │  social/feed/.. │
+│  repo   │  repo    │  repo    │     repo        │
+├─────────┴──────────┴──────────┴─────────────────┤
+│           MySQL  │  Redis  │  RocketMQ          │
+└─────────────────────────────────────────────────┘
 ```
 
-### 6.2 计数方案（最终一致性）
+### 3.2 模块边界原则
 
-```
-用户点赞 → 写 t_like 表(幂等) → 发 MQ
-                                     ↓
-                              Consumer:
-                              1. HINCRBY note:count:{id} like_count 1
-                              2. 定时(每分钟)批量同步 Redis → MySQL t_note_count
-```
+- 每个模块只操作自己的数据，不直接查询其他模块的表/缓存
+- 模块间通过接口解耦（如 `UserQuerier` 接口）
+- 缓存归属明确：谁的数据谁管缓存
+- 适配器（Adapter）在 `http/adapter.go` 中桥接模块
 
-### 6.3 搜索方案
-
-```
-笔记发布/修改/删除 → MQ(search_sync topic)
-                         ↓
-                   Search Consumer → Meilisearch Index
-                   (增量更新，携带 title/content/tags/city)
-用户搜索 → API → Meilisearch → 返回 note_id 列表 → 批量查缓存补全
-```
-
-### 6.4 图片上传流程
-
-```
-客户端 → 请求上传凭证(预签名URL) → 直传 MinIO
-       ← presigned PUT URL
-客户端上传完成 → 回调服务端确认
-服务端 → 生成缩略图(可选: 异步MQ) → 记录 t_note_image
-```
-
----
-
-## 七、项目目录结构（建议）
+### 3.3 目录结构
 
 ```
 redbook/
-├── cmd/                    # 入口
-│   └── server/
-│       └── main.go
+├── cmd/server/main.go           # 入口：初始化配置 → 组件 → 路由 → 启动
+├── config/
+│   ├── config.go                # Viper 配置结构体
+│   └── config.dev.yaml          # 开发环境配置
+├── scripts/
+│   ├── schema.sql               # 数据库建表 DDL
+│   └── lua/                     # Redis Lua 脚本
+│       ├── like_save.lua        # 点赞原子操作
+│       └── like_remove.lua      # 取消点赞原子操作
 ├── internal/
-│   ├── model/             # GORM 模型
-│   ├── handler/           # Gin handler（按模块分文件）
-│   ├── service/           # 业务逻辑层
-│   ├── repo/              # 数据访问层（MySQL + Redis）
-│   ├── middleware/        # JWT鉴权、限流、日志
-│   ├── mq/               # RocketMQ producer/consumer
-│   └── pkg/              # 内部工具（snowflake、response封装等）
-├── config/                # 配置文件
-├── docs/                  # 设计文档、Swagger
-├── scripts/               # SQL迁移、部署脚本
+│   ├── http/
+│   │   ├── router.go            # 路由注册
+│   │   └── adapter.go           # 模块间适配器
+│   ├── middleware/
+│   │   ├── auth.go              # JWT 认证中间件
+│   │   └── logger.go            # Zap 日志中间件
+│   ├── user/                    # 用户模块
+│   ├── note/                    # 笔记模块
+│   ├── interaction/             # 互动模块（点赞/收藏/评论）
+│   ├── social/                  # 社交模块（关注/拉黑）
+│   ├── feed/                    # Feed 流模块
+│   ├── search/                  # 搜索模块
+│   ├── notification/            # 通知模块
+│   ├── audit/                   # 审核模块
+│   ├── topic/                   # 话题模块
+│   ├── upload/                  # 上传模块
+│   ├── mq/
+│   │   ├── entity.go            # 本地消息表实体
+│   │   ├── worker.go            # 后台轮询 worker
+│   │   ├── producer/            # MQ 生产者
+│   │   └── consumer/            # MQ 消费者
+│   └── pkg/
+│       ├── cache/key.go         # Redis key 集中管理
+│       ├── errcode/errcode.go   # 统一错误码
+│       ├── response/response.go # 统一响应格式
+│       ├── jwt/jwt.go           # JWT 双 Token
+│       ├── redis/redis.go       # Redis 连接 + 布隆过滤器
+│       └── snowflake/           # ID 生成器
 ├── go.mod
 └── go.sum
 ```
 
 ---
 
-## 八、对比初版的改进总结
+## 四、模块设计
 
-| 问题 | 初版 | 修订 |
+### 4.1 用户模块 `user`
+
+**职责**：注册、登录、Token 管理、用户信息查询。
+
+| 接口 | 方法 | 路径 | 认证 | 状态 |
+|------|------|------|------|------|
+| 注册 | POST | `/api/user/register` | 否 | ✅ |
+| 登录 | POST | `/api/user/login` | 否 | ✅ |
+| 刷新 Token | POST | `/api/user/refresh` | 否 | ✅ |
+| 登出 | POST | `/api/user/logout` | 是 | ✅ |
+| 获取自己的资料 | GET | `/api/user/me` | 是 | 待实现 |
+| 获取他人主页 | GET | `/api/user/:uid` | 否 | 待实现 |
+| 编辑资料 | PUT | `/api/user/profile` | 是 | 待实现 |
+
+**设计要点**：
+- 双 Token 机制：access(30min) + refresh(7d)，Redis 白名单控制有效期
+- 登出时删除 Redis 白名单，立即失效
+- 密码 bcrypt 加密存储
+- 用户信息缓存 `user:{id}` Hash，TTL 24h，由 UserService 内部管理
+- 通过 `UserQuerier` 接口对外提供用户查询，不暴露内部实现
+
+**ID/UID 规范**：
+- `ID` (int64, Snowflake) — 内部主标识，用于 MySQL 关联、Redis key、Service 参数
+- `UID` (string, 小红书号) — 对外展示，用于 API 响应、JWT Claims
+- JWT Claims 同时存储 `UserID` 和 `UID`
+
+---
+
+### 4.2 笔记模块 `note`
+
+**职责**：笔记 CRUD、草稿管理、笔记详情查询。
+
+| 接口 | 方法 | 路径 | 认证 | 状态 |
+|------|------|------|------|------|
+| 发布笔记 | POST | `/api/note` | 是 | ✅ |
+| 保存草稿 | POST | `/api/note/draft` | 是 | ✅ |
+| 草稿转发布 | PUT | `/api/note/:id/publish` | 是 | ✅ |
+| 笔记详情 | GET | `/api/note/:id` | 否 | ✅ |
+| 用户笔记列表 | GET | `/api/user/:uid/notes` | 否 | ✅ |
+| 编辑笔记 | PUT | `/api/note/:id` | 是 | 待实现 |
+| 删除笔记 | DELETE | `/api/note/:id` | 是 | 待实现 |
+
+**设计要点**：
+- 笔记状态机：草稿(0) → 审核中(1) → 已发布(2) / 违规(3)
+- 发布时写本地消息表（Outbox Pattern），MQ 异步触发审核
+- 图片和标签以 JSON 数组内嵌在笔记表中
+- **缓存策略（三级）**：
+  - Bloom Filter 快速判断存在性（拦截穿透）
+  - Redis `note:{id}` Hash 缓存笔记详情（不含作者信息）
+  - 缓存 miss 回源 MySQL，singleflight 合并并发请求防击穿
+  - 异步回填缓存
+- **用户信息获取**：通过 `UserQuerier` 接口查询，UserService 内部管理用户缓存
+- **批量查询**：Pipeline 批量查笔记缓存 + 批量查用户信息
+
+---
+
+### 4.3 互动模块 `interaction`
+
+**职责**：点赞、收藏（含收藏夹）、评论（楼中楼）、转发。
+
+#### 4.3.1 点赞
+
+| 接口 | 方法 | 路径 | 认证 | 状态 |
+|------|------|------|------|------|
+| 点赞/取消赞 | POST | `/api/like` | 是 | ✅ |
+| 是否已赞 | POST | `/api/like/status` | 是 | ✅ |
+
+**请求格式**：
+```json
+// 点赞/取消赞
+POST /api/like
+{ "note_id": 123, "action": 1 }  // 1=点赞 2=取消
+
+// 是否已赞
+POST /api/like/status
+{ "note_id": 123 }
+```
+
+**点赞链路**：
+```
+POST /api/like
+  → Redis Lua 原子操作：
+      1. ZADD user:liked:{uid}        (用户点赞列表，全量保留)
+      2. ZADD note:liked:{note_id}    (笔记点赞用户，裁剪最近 1000)
+      3. HINCRBY note:{note_id} like_count +1
+      → 返回 like_count
+  → 直接发 MQ（快速路径，重试 3 次）
+      └─ 失败 → 写 t_local_message 兜底
+  → 返回响应
+
+[异步] LikeConsumer:
+  → INSERT IGNORE INTO t_like
+```
+
+**取消赞链路**：
+```
+POST /api/like
+  → Redis Lua 原子操作：
+      1. ZREM user:liked:{uid}
+      2. ZREM note:liked:{note_id}
+      3. HINCRBY note:{note_id} like_count -1
+      → 返回 like_count
+  → 直接发 MQ
+  → 返回响应
+
+[异步] LikeConsumer:
+  → UPDATE t_like SET is_deleted=1
+```
+
+**设计要点**：
+- Redis ZSet 存储用户点赞列表和笔记点赞用户列表（永不过期）
+- 点赞数从 `note:{id}` Hash 的 `like_count` 字段读取（非 ZCARD）
+- t_like 表使用逻辑删除（`is_deleted` 字段），允许重新点赞
+- 唯一索引 `uk_user_note(user_id, note_id, is_deleted)` 支持软删除后重新点赞
+- MQ topic：`redbook-interaction_like`
+- 异步策略：高频操作先直接发 MQ，失败才写本地消息表兜底
+
+#### 4.3.2 收藏（待实现）
+
+| 接口 | 方法 | 路径 | 认证 |
+|------|------|------|------|
+| 收藏/取消收藏 | POST | `/api/collect` | 是 |
+| 收藏夹列表 | GET | `/api/collect/folders` | 是 |
+| 创建收藏夹 | POST | `/api/collect/folder` | 是 |
+
+#### 4.3.3 评论（待实现）
+
+| 接口 | 方法 | 路径 | 认证 |
+|------|------|------|------|
+| 发表评论 | POST | `/api/comment` | 是 |
+| 楼中楼回复 | POST | `/api/comment/:id/reply` | 是 |
+| 评论列表 | GET | `/api/note/:id/comments` | 否 |
+| 删除评论 | DELETE | `/api/comment/:id` | 是 |
+
+**楼中楼设计**：
+- 一级评论：`parent_id=0, reply_to=0, reply_uid=0`
+- 回复：`parent_id=根评论ID, reply_to=目标评论ID, reply_uid=目标用户ID`
+
+---
+
+### 4.4 社交模块 `social`（待实现）
+
+| 接口 | 方法 | 路径 | 认证 |
+|------|------|------|------|
+| 关注 | POST | `/api/user/:uid/follow` | 是 |
+| 取关 | DELETE | `/api/user/:uid/follow` | 是 |
+| 关注列表 | GET | `/api/user/:uid/following` | 否 |
+| 粉丝列表 | GET | `/api/user/:uid/followers` | 否 |
+| 拉黑 | POST | `/api/user/:uid/block` | 是 |
+| 解除拉黑 | DELETE | `/api/user/:uid/block` | 是 |
+
+---
+
+### 4.5 Feed 模块 `feed`（待实现）
+
+| 接口 | 方法 | 路径 | 认证 |
+|------|------|------|------|
+| 关注 Feed | GET | `/api/feed/following` | 是 |
+| 发现 Feed | GET | `/api/feed/discover` | 否 |
+| 同城 Feed | GET | `/api/feed/city` | 否 |
+| 话题 Feed | GET | `/api/feed/topic/:id` | 否 |
+| 浏览历史 | GET | `/api/feed/history` | 是 |
+
+**推拉结合策略**：
+- 粉丝 < 1000（小V）：发布时推送到 `feed:following:{uid}` ZSet
+- 粉丝 >= 1000（大V）：不推，读时从 `feed:author:{uid}` 拉取
+- 合并排序后游标分页返回
+
+---
+
+### 4.6 搜索模块 `search`（待实现）
+
+| 接口 | 方法 | 路径 | 认证 |
+|------|------|------|------|
+| 笔记搜索 | GET | `/api/search/note` | 否 |
+| 用户搜索 | GET | `/api/search/user` | 否 |
+| 话题搜索 | GET | `/api/search/topic` | 否 |
+| 热搜榜 | GET | `/api/search/hot` | 否 |
+
+---
+
+### 4.7 通知模块 `notification`（待实现）
+
+| 接口 | 方法 | 路径 | 认证 |
+|------|------|------|------|
+| 通知列表 | GET | `/api/notification` | 是 |
+| 未读计数 | GET | `/api/notification/unread` | 是 |
+| 标记已读 | PUT | `/api/notification/:id/read` | 是 |
+| 全部已读 | PUT | `/api/notification/read-all` | 是 |
+
+---
+
+### 4.8 审核模块 `audit`（待实现）
+
+- 敏感词过滤（Aho-Corasick）
+- 图片审核（对接第三方服务）
+- 举报处理
+
+---
+
+### 4.9 话题模块 `topic`（待实现）
+
+| 接口 | 方法 | 路径 | 认证 |
+|------|------|------|------|
+| 话题列表 | GET | `/api/topic` | 否 |
+| 话题详情 | GET | `/api/topic/:id` | 否 |
+
+---
+
+### 4.10 上传模块 `upload`（待实现）
+
+- MinIO 预签名 URL 上传
+- 缩略图生成
+
+---
+
+## 五、数据库设计
+
+### 5.1 表清单
+
+| 表名 | 说明 | 软删除 | 状态 |
+|------|------|--------|------|
+| `t_user` | 用户表 | deleted_at | ✅ |
+| `t_user_count` | 用户计数表 | — | ✅ |
+| `t_note` | 笔记表 | deleted_at | ✅ |
+| `t_note_count` | 笔记计数表 | — | ✅ |
+| `t_topic` | 话题表 | — | ✅ |
+| `t_note_topic` | 笔记-话题关联 | — | ✅ |
+| `t_like` | 点赞表 | is_deleted | ✅ |
+| `t_collect_folder` | 收藏夹表 | — | 待实现 |
+| `t_collect` | 收藏表 | — | 待实现 |
+| `t_comment` | 评论表 | status 字段 | 待实现 |
+| `t_follow` | 关注表 | — | 待实现 |
+| `t_blacklist` | 黑名单表 | — | 待实现 |
+| `t_notification` | 通知表 | — | 待实现 |
+| `t_report` | 举报表 | — | 待实现 |
+| `t_count_log` | 计数变更日志 | — | 待实现 |
+| `t_local_message` | 本地消息表 | — | ✅ |
+
+### 5.2 设计原则
+
+- 主键统一使用 Snowflake BIGINT，不依赖 auto_increment
+- 计数独立成表，通过 MQ 异步更新，避免热点行锁
+- 表名加 `t_` 前缀避免 MySQL 保留字冲突
+- 逻辑删除使用 `is_deleted`（TINYINT）或 `deleted_at`（DATETIME），视场景选择
+
+---
+
+## 六、Redis 设计
+
+### 6.1 Key 规范
+
+| Key 模式 | 类型 | 说明 | TTL |
+|-----------|------|------|-----|
+| `user:profile:{id}` | Hash | 用户信息缓存 | 24h |
+| `note:{id}` | Hash | 笔记详情 + 计数（like_count 等） | 12h + 随机 30min |
+| `user:notes:{id}` | ZSet | 用户笔记索引（score=时间戳） | 永不过期 |
+| `user:liked:{id}` | ZSet | 用户点赞列表（全量，score=时间戳） | 永不过期 |
+| `note:liked:{id}` | ZSet | 笔记点赞用户（最近 1000，score=时间戳） | 永不过期 |
+| `access:{uid}:{jti}` | String | access token 白名单 | 与 token 同期 |
+| `refresh:{uid}:{jti}` | String | refresh token 白名单 | 与 token 同期 |
+| `note:bloom:exists` | Bloom Filter | 笔记存在性判断 | 持久 |
+
+### 6.2 设计要点
+
+- 笔记详情和计数在同一个 Hash 中（`note:{id}`），减少查询次数
+- 用户信息和笔记详情分开存储，修改用户资料只需覆盖 `user:profile:{id}`
+- 点赞使用 ZSet 而非 Hash 计数，支持列表查询和去重判断
+- 布隆过滤器在 Redis 初始化时创建，已存在则跳过（不重建）
+
+---
+
+## 七、MQ 设计
+
+### 7.1 Topic 规划
+
+| Topic | 用途 | Producer | Consumer |
+|-------|------|----------|----------|
+| `note_publish` | 笔记发布 | 笔记模块 | 审核消费者（status 1→2 + 缓存预热） |
+| `redbook-interaction_like` | 点赞/取消赞 | 互动模块 | 点赞消费者（写/逻辑删除 t_like） |
+| `redbook-interaction_collect` | 收藏/取消收藏 | 互动模块 | 收藏消费者（待实现） |
+| `redbook-interaction_comment` | 评论 | 互动模块 | 评论消费者（待实现） |
+| `redbook-social_follow` | 关注/取关 | 社交模块 | 关注消费者（待实现） |
+| `redbook-notification` | 通知 | 各模块 | 通知消费者（待实现） |
+
+### 7.2 消息发送策略
+
+| 场景 | 策略 | 理由 |
 |------|------|------|
-| 表名冲突 | `like`/`comment` 为保留字 | 统一加 `t_` 前缀 |
-| ID策略 | AUTO_INCREMENT | Snowflake，避免暴露数据规模 |
-| 软删除 | 无 | GORM `deleted_at` 字段 |
-| 收藏功能 | 无收藏夹 | 增加 `t_collect_folder` |
-| 搜索 | 未涉及 | 新增 Meilisearch + MQ 同步 |
-| 图片存储 | 仅存URL | 新增 MinIO + presigned上传 |
-| 认证 | 未明确 | JWT双token + Redis黑名单 |
-| 限流 | 未涉及 | Redis令牌桶 |
-| 黑名单 | 无 | 新增 `t_blacklist` + Redis Set |
-| 日志/配置 | 未涉及 | Zap + Viper |
-| ID生成 | 未涉及 | Snowflake |
-| 评论 | 无回复用户字段 | 增加 `reply_uid` 方便前端展示 |
+| 笔记发布 | 本地消息表（Outbox Pattern） | 低频操作，可靠性优先 |
+| 点赞/取消赞 | 直接发 MQ + 本地消息表兜底 | 高频操作，QPS 优先 |
+| 收藏/评论 | 直接发 MQ + 本地消息表兜底 | 中频操作 |
+| 通知 | 各 Consumer 二次投递 | 解耦 |
+
+### 7.3 幂等消费
+
+- 消息携带唯一 key（如 `like:{user_id}:{note_id}`）
+- DB 唯一索引兜底（INSERT IGNORE / ON DUPLICATE KEY）
+- 逻辑删除使用 `is_deleted` 字段，唯一索引包含该字段
+
+---
+
+## 八、关键设计模式
+
+### 8.1 缓存击穿防护（singleflight）
+
+```
+请求 → Bloom Filter → Redis Cache
+                          ├─ 命中 → 返回
+                          └─ 未命中 → singleflight.Do()
+                                        ├─ 双重检查缓存
+                                        ├─ 回源 MySQL
+                                        └─ 异步回填缓存
+```
+
+### 8.2 模块解耦（依赖注入）
+
+```
+note 包定义 UserQuerier 接口
+  ↑ 实现
+http/adapter.go 中的 userQuerierAdapter
+  ↓ 包装
+user.UserService（内部管理用户缓存）
+```
+
+### 8.3 计数最终一致性
+
+```
+互动操作 → Redis 原子操作（Lua 脚本）→ 立即返回最新计数
+         → MQ 异步 → Consumer 写 DB
+```
+
+### 8.4 Feed 推拉结合
+
+```
+发布笔记 → MQ → Fan-out Consumer
+  ├─ 粉丝 < 1000：ZADD feed:following:{uid}
+  └─ 粉丝 >= 1000：不推，读时拉取 feed:author:{uid}
+```
+
+---
+
+## 九、API 响应格式
+
+### 成功响应
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": { ... }
+}
+```
+
+### 错误响应
+```json
+{
+  "code": 10201,
+  "message": "user not found"
+}
+```
+
+### 分页响应
+```json
+{
+  "code": 0,
+  "message": "ok",
+  "data": {
+    "list": [...],
+    "next_cursor": 123456,
+    "has_more": true
+  }
+}
+```
+
+### 错误码分段
+
+| 段 | 范围 | 说明 |
+|----|------|------|
+| 成功 | 0 | ok |
+| 参数错误 | 10001-10099 | 请求参数不合法 |
+| 认证错误 | 10101-10199 | Token 相关 |
+| 业务错误 | 10201-10299 | 业务逻辑异常 |
+| 系统错误 | 10301-10399 | 基础设施异常 |
+| 限流错误 | 10401-10499 | 触发限流 |
+
+---
+
+## 十、实现状态
+
+| 模块 | Entity | Repo | Service | Handler | MQ Consumer | 状态 |
+|------|--------|------|---------|---------|-------------|------|
+| 用户 | ✅ | ✅ | ✅ | ✅ | — | 基本完成 |
+| 笔记 | ✅ | ✅ | ✅ | ✅ | ✅ | 基本完成 |
+| 点赞 | ✅ | — | ✅ | ✅ | ✅ | 基本完成 |
+| 收藏 | ✅ | — | — | — | — | 待实现 |
+| 评论 | ✅ | — | — | — | — | 待实现 |
+| 社交 | ✅ | — | — | — | — | 待实现 |
+| Feed | ✅ | — | — | — | — | 待实现 |
+| 搜索 | — | — | — | — | — | 待实现 |
+| 通知 | ✅ | — | — | — | — | 待实现 |
+| 审核 | ✅ | — | — | — | — | 待实现 |
+| 话题 | ✅ | — | — | — | — | 待实现 |
+| 上传 | — | — | — | — | — | 待实现 |

@@ -80,6 +80,13 @@ func main() {
 	}
 	defer likeConsumer.Shutdown()
 
+	// 7.2 启动关注 Consumer（监听 redbook-social_follow topic，异步更新 Redis 缓存）
+	followConsumer, err := consumer.NewFollowConsumer(cfg.RocketMQ.NameServer)
+	if err != nil {
+		log.Fatalf("init follow consumer failed: %v", err)
+	}
+	defer followConsumer.Shutdown()
+
 	// 8. 启动后台 worker（轮询本地消息表 → 发送到 MQ）
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

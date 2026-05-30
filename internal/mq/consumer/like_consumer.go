@@ -79,11 +79,13 @@ func (lc *LikeConsumer) process(ctx context.Context, msg *primitive.MessageExt) 
 			UserID: payload.UserID,
 			NoteID: payload.NoteID,
 		}
+		// TODO 用户总赞数加一，帖子计数加一，点赞请求是非常高频的请求，应该定时同步到数据库，减少数据库压力
 		return lc.db.WithContext(ctx).
 			Clauses(clause.OnConflict{DoNothing: true}).
 			Create(like).Error
 
 	case "like:remove":
+		// TODO 用户总赞数减一，帖子计数减一
 		// 逻辑删除：设置 is_deleted=1
 		return lc.db.WithContext(ctx).
 			Model(&interaction.Like{}).

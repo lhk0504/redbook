@@ -12,14 +12,16 @@ import (
 	"redbook/internal/pkg/snowflake"
 
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 )
 
 type UserService struct {
+	db       *gorm.DB
 	userRepo *UserRepository
 }
 
-func NewUserService(userRepo *UserRepository) *UserService {
-	return &UserService{userRepo: userRepo}
+func NewUserService(db *gorm.DB, userRepo *UserRepository) *UserService {
+	return &UserService{db: db, userRepo: userRepo}
 }
 
 // CreateUser 用户注册。
@@ -48,6 +50,10 @@ func (us *UserService) CreateUser(ctx context.Context, user *User) error {
 	if err := us.userRepo.CreateUser(ctx, user); err != nil {
 		return errcode.ErrDB
 	}
+
+	// 写入用户布隆过滤器
+	redis.Client.Do(ctx, "BF.ADD", redis.USERISEXISTBLOOM, user.ID)
+
 	return nil
 }
 
@@ -186,6 +192,35 @@ func (us *UserService) GetUserByUID(ctx context.Context, uid string) (*UserInfoR
 		Avatar:   u.Avatar,
 		Gender:   u.Gender,
 		Bio:      u.Bio,
+	}, nil
+}
+
+// GetUserProfile 根据小红书号查询用户主页信息（含计数）。
+func (us *UserService) GetUserProfile(ctx context.Context, uid string) (*UserProfileResponse, error) {
+	// 1. 查用户信息
+	u, err := us.userRepo.QueryUserByUID(ctx, uid)
+	if err != nil {
+		return nil, errcode.ErrDB
+	}
+	if u == nil {
+		return nil, errcode.ErrUserNotFound
+	}
+
+	// 2. 查用户计数
+	var uc UserCount
+	us.db.WithContext(ctx).Where("user_id = ?", u.ID).First(&uc)
+
+	return &UserProfileResponse{
+		UID:            u.UID,
+		Nickname:       u.Nickname,
+		Avatar:         u.Avatar,
+		Gender:         u.Gender,
+		Bio:            u.Bio,
+		NoteCount:      uc.NoteCount,
+		FollowerCount:  uc.FollowerCount,
+		FollowingCount: uc.FollowingCount,
+		LikedCount:     uc.LikedCount,
+		CollectedCount: uc.CollectedCount,
 	}, nil
 }
 

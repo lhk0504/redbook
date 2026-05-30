@@ -152,3 +152,26 @@ func (h *UserHandler) Logout(c *gin.Context) {
 
 	response.Success(c, gin.H{"message": "logged out"})
 }
+
+// GetUserProfile 获取用户主页（公开接口）。
+//
+//	GET /api/user/:uid
+func (h *UserHandler) GetUserProfile(c *gin.Context) {
+	uid := c.Param("uid")
+	if uid == "" {
+		response.Error(c, errcode.ErrInvalidParam)
+		return
+	}
+
+	resp, err := h.userService.GetUserProfile(c, uid)
+	if err != nil {
+		if e, ok := err.(*errcode.Error); ok {
+			response.Error(c, e)
+		} else {
+			response.Error(c, errcode.ErrInternal)
+		}
+		return
+	}
+
+	response.Success(c, resp)
+}

@@ -36,3 +36,17 @@ type UserInfoResponse struct {
 	Gender   int8   `json:"gender"`   // 0未知 1男 2女
 	Bio      string `json:"bio"`      // 个人简介
 }
+
+// UserProfileResponse 用户主页信息（含计数）。
+type UserProfileResponse struct {
+	UID            string `json:"uid"`             // 小红书号
+	Nickname       string `json:"nickname"`        // 昵称
+	Avatar         string `json:"avatar"`          // 头像
+	Gender         int8   `json:"gender"`          // 0未知 1男 2女
+	Bio            string `json:"bio"`             // 个人简介
+	NoteCount      uint   `json:"note_count"`      // 笔记数
+	FollowerCount  uint   `json:"follower_count"`  // 粉丝数
+	FollowingCount uint   `json:"following_count"` // 关注数
+	LikedCount     uint   `json:"liked_count"`     // 获赞数
+	CollectedCount uint   `json:"collected_count"` // 被收藏数
+}

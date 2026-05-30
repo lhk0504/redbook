@@ -81,3 +81,34 @@ func UserKey(userID int64) string {
 func UserLikeNoteZSet(userId int64) string {
 	return fmt.Sprintf("user:liked:%d", userId)
 }
+
+// UserCountKey 用户计数缓存 key。
+// 格式：user:count:{user_id}
+// 存储：note_count, follower_count, following_count, liked_count, collected_count
+func UserCountKey(userID int64) string {
+	return fmt.Sprintf("user:count:%d", userID)
+}
+
+// UserFollowingKey 用户关注列表 ZSet key。
+// 格式：user:following:{user_id}
+// score = 关注时间戳，member = 被关注者 ID
+// 永不过期。
+func UserFollowingKey(userID int64) string {
+	return fmt.Sprintf("user:following:%d", userID)
+}
+
+// UserFollowersKey 用户粉丝列表 ZSet key。
+// 格式：user:followers:{user_id}
+// score = 关注时间戳，member = 粉丝 ID
+// 永不过期。
+func UserFollowersKey(userID int64) string {
+	return fmt.Sprintf("user:followers:%d", userID)
+}
+
+// UserBlockingKey 用户黑名单 ZSet key。
+// 格式：user:blocking:{user_id}
+// score = 拉黑时间戳，member = 被拉黑者 ID
+// 永不过期。
+func UserBlockingKey(userID int64) string {
+	return fmt.Sprintf("user:blocking:%d", userID)
+}

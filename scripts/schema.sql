@@ -171,30 +171,34 @@ CREATE TABLE `t_comment` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='评论表';
 
 -- -----------------------------------------------------
--- 14. 关注表
+-- 14. 关注表（逻辑删除）
 -- -----------------------------------------------------
 CREATE TABLE `t_follow` (
   `id`          BIGINT   NOT NULL COMMENT 'Snowflake ID',
   `user_id`     BIGINT   NOT NULL COMMENT '关注者ID',
   `followed_id` BIGINT   NOT NULL COMMENT '被关注者ID',
+  `is_deleted`  TINYINT  NOT NULL DEFAULT 0 COMMENT '0正常 1已取关',
   `created_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_followed` (`user_id`, `followed_id`),
+  UNIQUE KEY `uk_user_followed` (`user_id`, `followed_id`, `is_deleted`),
   KEY `idx_followed` (`followed_id`, `created_at`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='关注表';
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='关注表（逻辑删除）';
 
 -- -----------------------------------------------------
--- 15. 黑名单表
+-- 15. 黑名单表（逻辑删除）
 -- -----------------------------------------------------
 CREATE TABLE `t_blacklist` (
   `id`          BIGINT   NOT NULL COMMENT 'Snowflake ID',
   `user_id`     BIGINT   NOT NULL COMMENT '拉黑者ID',
   `blocked_id`  BIGINT   NOT NULL COMMENT '被拉黑者ID',
+  `is_deleted`  TINYINT  NOT NULL DEFAULT 0 COMMENT '0正常 1已解除',
   `created_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+  `updated_at`  DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  UNIQUE KEY `uk_user_blocked` (`user_id`, `blocked_id`),
-  KEY `idx_blocked` (`blocked_id`)
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='黑名单表';
+  UNIQUE KEY `uk_user_blocked` (`user_id`, `blocked_id`, `is_deleted`),
+  KEY `idx_blocked` (`blocked_id`, `created_at`)
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='黑名单表（逻辑删除）';
 
 -- -----------------------------------------------------
 -- 16. 通知表

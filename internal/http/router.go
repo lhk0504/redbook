@@ -7,6 +7,7 @@ import (
 	"redbook/internal/middleware"
 	"redbook/internal/mq/producer"
 	"redbook/internal/note"
+	"redbook/internal/social"
 	"redbook/internal/user"
 
 	"github.com/gin-gonic/gin"
@@ -23,7 +24,7 @@ func SetRouter(db *gorm.DB, prod producer.Producer) *gin.Engine {
 
 	// —— user 模块 ————————————————————————————————
 	userRepo := user.NewUserRepository(db)
-	userService := user.NewUserService(userRepo)
+	userService := user.NewUserService(db, userRepo)
 	userHandler := user.NewUserHandler(userService)
 
 	userGroup := r.Group("/api/user")
@@ -32,6 +33,9 @@ func SetRouter(db *gorm.DB, prod producer.Producer) *gin.Engine {
 		userGroup.POST("/login", userHandler.Login)
 		userGroup.POST("/refresh", userHandler.Refresh)
 	}
+
+	// 用户主页（公开接口）
+	r.GET("/api/user/:uid", userHandler.GetUserProfile)
 
 	authGroup := r.Group("/api/user", middleware.Auth())
 	{
@@ -68,6 +72,20 @@ func SetRouter(db *gorm.DB, prod producer.Producer) *gin.Engine {
 	{
 		likeAuth.POST("", likeHandler.Like)          // 点赞/取消点赞
 		likeAuth.POST("/status", likeHandler.IsLiked) // 是否已点赞
+	}
+
+	// —— social 模块 ————————————————————————————————
+	socialRepo := social.NewSocialRepository(db)
+	socialService := social.NewSocialService(db, socialRepo, prod)
+	socialHandler := social.NewSocialHandler(socialService)
+
+	socialAuth := r.Group("/api/user", middleware.Auth())
+	{
+		socialAuth.POST("/:uid/follow", socialHandler.Follow)                // 关注/取关
+		socialAuth.GET("/:uid/follow/status", socialHandler.GetFollowStatus) // 关注状态
+		socialAuth.GET("/:uid/following", socialHandler.GetFollowingList)    // 关注列表
+		socialAuth.GET("/:uid/followers", socialHandler.GetFollowerList)     // 粉丝列表
+		socialAuth.POST("/:uid/block", socialHandler.Block)                  // 拉黑/解除
 	}
 
 	return r

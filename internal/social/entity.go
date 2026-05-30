@@ -20,12 +20,15 @@ import (
 )
 
 // Follow 关注记录，映射 t_follow 表。
-// uk_user_followed 唯一索引防止重复关注。
+// 逻辑删除：取关时设置 is_deleted=1，不物理删除。
+// uk_user_followed 唯一索引包含 is_deleted，支持取关后重新关注。
 type Follow struct {
-	ID         int64     `gorm:"column:id;primaryKey"                                               json:"id"`
-	UserID     int64     `gorm:"column:user_id;uniqueIndex:uk_user_followed;not null"               json:"user_id"`     // 关注者 ID（主动关注的人）
-	FollowedID int64     `gorm:"column:followed_id;uniqueIndex:uk_user_followed;index:idx_followed;not null" json:"followed_id"` // 被关注者 ID
-	CreatedAt  time.Time `gorm:"column:created_at;autoCreateTime"                                   json:"created_at"`
+	ID         int64     `gorm:"column:id;primaryKey"                                                           json:"id"`
+	UserID     int64     `gorm:"column:user_id;uniqueIndex:uk_user_followed;not null"                            json:"user_id"`     // 关注者 ID
+	FollowedID int64     `gorm:"column:followed_id;uniqueIndex:uk_user_followed;index:idx_followed;not null"     json:"followed_id"` // 被关注者 ID
+	IsDeleted  int8      `gorm:"column:is_deleted;uniqueIndex:uk_user_followed;default:0"                        json:"-"`           // 0正常 1已取关
+	CreatedAt  time.Time `gorm:"column:created_at;autoCreateTime"                                                json:"created_at"`
+	UpdatedAt  time.Time `gorm:"column:updated_at;autoUpdateTime"                                                json:"updated_at"`
 }
 
 func (Follow) TableName() string {
@@ -33,15 +36,31 @@ func (Follow) TableName() string {
 }
 
 // Blacklist 黑名单记录，映射 t_blacklist 表。
-// uk_user_blocked 唯一索引防止重复拉黑。
-// 拉黑后双方互不可见，且被拉黑者的内容不出现在推荐中。
+// 逻辑删除：解除拉黑时设置 is_deleted=1，不物理删除。
+// uk_user_blocked 唯一索引包含 is_deleted，支持解除后重新拉黑。
 type Blacklist struct {
-	ID        int64     `gorm:"column:id;primaryKey"                                               json:"id"`
-	UserID    int64     `gorm:"column:user_id;uniqueIndex:uk_user_blocked;not null"                json:"user_id"`    // 拉黑者 ID（主动拉黑的人）
-	BlockedID int64     `gorm:"column:blocked_id;uniqueIndex:uk_user_blocked;index:idx_blocked;not null" json:"blocked_id"` // 被拉黑者 ID
-	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime"                                   json:"created_at"`
+	ID        int64     `gorm:"column:id;primaryKey"                                                            json:"id"`
+	UserID    int64     `gorm:"column:user_id;uniqueIndex:uk_user_blocked;not null"                             json:"user_id"`     // 拉黑者 ID
+	BlockedID int64     `gorm:"column:blocked_id;uniqueIndex:uk_user_blocked;index:idx_blocked;not null"        json:"blocked_id"`  // 被拉黑者 ID
+	IsDeleted int8      `gorm:"column:is_deleted;uniqueIndex:uk_user_blocked;default:0"                         json:"-"`           // 0正常 1已解除
+	CreatedAt time.Time `gorm:"column:created_at;autoCreateTime"                                                 json:"created_at"`
+	UpdatedAt time.Time `gorm:"column:updated_at;autoUpdateTime"                                                 json:"updated_at"`
 }
 
 func (Blacklist) TableName() string {
 	return "t_blacklist"
+}
+
+// UserCount 用户计数（本地定义，避免跨模块依赖）。
+type UserCount struct {
+	UserID         int64 `gorm:"column:user_id;primaryKey"`
+	NoteCount      uint  `gorm:"column:note_count;default:0"`
+	FollowerCount  uint  `gorm:"column:follower_count;default:0"`
+	FollowingCount uint  `gorm:"column:following_count;default:0"`
+	LikedCount     uint  `gorm:"column:liked_count;default:0"`
+	CollectedCount uint  `gorm:"column:collected_count;default:0"`
+}
+
+func (UserCount) TableName() string {
+	return "t_user_count"
 }

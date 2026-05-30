@@ -43,9 +43,16 @@ func (ur *UserRepository) QueryUserByUID(ctx context.Context, uid string) (*User
 	return &user, nil
 }
 
-// CreateUser 插入一条用户记录。
+// CreateUser 在同一事务中插入用户记录和用户计数记录。
 func (ur *UserRepository) CreateUser(ctx context.Context, user *User) error {
-	return ur.db.WithContext(ctx).Create(user).Error
+	return ur.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		// 1. 插入用户
+		if err := tx.Create(user).Error; err != nil {
+			return err
+		}
+		// 2. 插入用户计数（所有计数为 0）
+		return tx.Create(&UserCount{UserID: user.ID}).Error
+	})
 }
 
 // QueryUserByID 根据用户 ID 查询用户。

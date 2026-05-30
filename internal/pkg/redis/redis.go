@@ -20,6 +20,7 @@ import (
 var Client *redis.Client
 
 const NOTEISEXISTBLOOM = "note:bloom:exists"
+const USERISEXISTBLOOM = "user:bloom:exists"
 
 // Init 初始化 Redis 连接并测试连通性。
 func Init(cfg *config.RedisConfig) error {
@@ -34,6 +35,8 @@ func Init(cfg *config.RedisConfig) error {
 
 	// 初始化 笔记过滤 布隆过滤器
 	createBloom(ctx, NOTEISEXISTBLOOM, 10000000, 0.001)
+	// 初始化 用户过滤 布隆过滤器
+	createBloom(ctx, USERISEXISTBLOOM, 10000000, 0.001)
 	defer cancel()
 
 	if err := Client.Ping(ctx).Err(); err != nil {

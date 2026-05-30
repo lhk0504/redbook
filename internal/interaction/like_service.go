@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strconv"
 	"time"
 
 	"redbook/internal/middleware"
@@ -103,9 +104,10 @@ func (ls *LikeService) like(ctx *gin.Context, userID, noteID int64) (*LikeRespon
 	userLikeKey := cache.UserLikeNoteZSet(userID)
 	noteLikeKey := cache.NoteLikeUserSZSet(noteID)
 	noteHashKey := cache.NoteKey(noteID)
+	authorCountKey := cache.UserCountKey(ls.getNoteAuthorID(ctx, noteID))
 
 	count, err := saveLikeScript.Run(ctx, iredis.Client,
-		[]string{userLikeKey, noteLikeKey, noteHashKey},
+		[]string{userLikeKey, noteLikeKey, noteHashKey, authorCountKey},
 		noteID, userID, time.Now().UnixMicro(), MAX_LIKE_USERS,
 	).Int64()
 	if err != nil {
@@ -125,9 +127,10 @@ func (ls *LikeService) unlike(ctx *gin.Context, userID, noteID int64) (*LikeResp
 	userLikeKey := cache.UserLikeNoteZSet(userID)
 	noteLikeKey := cache.NoteLikeUserSZSet(noteID)
 	noteHashKey := cache.NoteKey(noteID)
+	authorCountKey := cache.UserCountKey(ls.getNoteAuthorID(ctx, noteID))
 
 	count, err := removeLikeScript.Run(ctx, iredis.Client,
-		[]string{userLikeKey, noteLikeKey, noteHashKey},
+		[]string{userLikeKey, noteLikeKey, noteHashKey, authorCountKey},
 		noteID, userID,
 	).Int64()
 	if err != nil {
@@ -141,6 +144,26 @@ func (ls *LikeService) unlike(ctx *gin.Context, userID, noteID int64) (*LikeResp
 		Action:    2,
 		LikeCount: count,
 	}, nil
+}
+
+// getNoteAuthorID 从笔记缓存获取作者 ID。
+// 缓存 miss 时回源 DB 查询。
+func (ls *LikeService) getNoteAuthorID(ctx context.Context, noteID int64) int64 {
+	noteKey := cache.NoteKey(noteID)
+	uidStr, err := iredis.Client.HGet(ctx, noteKey, "user_id").Result()
+	if err == nil {
+		if uid, err := strconv.ParseInt(uidStr, 10, 64); err == nil {
+			return uid
+		}
+	}
+	// 缓存 miss，回源 DB
+	var note struct {
+		UserID int64 `gorm:"column:user_id"`
+	}
+	if err := ls.db.WithContext(ctx).Table("t_note").Where("id = ?", noteID).Select("user_id").Scan(&note).Error; err == nil {
+		return note.UserID
+	}
+	return 0
 }
 
 // sendInteractionMsg 发送互动消息到 MQ。

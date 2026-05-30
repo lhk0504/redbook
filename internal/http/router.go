@@ -3,11 +3,14 @@ package http
 import (
 	"log"
 
+	"redbook/config"
+	"redbook/internal/feed"
 	"redbook/internal/interaction"
 	"redbook/internal/middleware"
 	"redbook/internal/mq/producer"
 	"redbook/internal/note"
 	"redbook/internal/social"
+	"redbook/internal/upload"
 	"redbook/internal/user"
 
 	"github.com/gin-gonic/gin"
@@ -16,7 +19,7 @@ import (
 
 // SetRouter 初始化所有模块的路由。
 // db 已连接的 GORM 实例，prod 为 MQ 生产者，内部按模块垂直切片组装 handler/service/repo。
-func SetRouter(db *gorm.DB, prod producer.Producer) *gin.Engine {
+func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Engine {
 	r := gin.Default()
 	if err := r.SetTrustedProxies(nil); err != nil {
 		log.Printf("SetTrustedProxies failed: %v", err)
@@ -86,6 +89,27 @@ func SetRouter(db *gorm.DB, prod producer.Producer) *gin.Engine {
 		socialAuth.GET("/:uid/following", socialHandler.GetFollowingList)    // 关注列表
 		socialAuth.GET("/:uid/followers", socialHandler.GetFollowerList)     // 粉丝列表
 		socialAuth.POST("/:uid/block", socialHandler.Block)                  // 拉黑/解除
+	}
+
+	// —— upload 模块 ————————————————————————————————
+	uploadService := upload.NewUploadService(cfg.Upload.Path, cfg.Upload.MaxSize)
+	uploadHandler := upload.NewUploadHandler(uploadService)
+
+	uploadAuth := r.Group("/api/upload", middleware.Auth())
+	{
+		uploadAuth.POST("/image", uploadHandler.UploadImage)
+	}
+
+	// 静态文件服务
+	r.Static("/uploads", cfg.Upload.Path)
+
+	// —— feed 模块 ————————————————————————————————
+	feedService := feed.NewFeedService(db)
+	feedHandler := feed.NewFeedHandler(feedService)
+
+	feedGroup := r.Group("/api/feed")
+	{
+		feedGroup.GET("/discover", feedHandler.DiscoverFeed) // 发现页
 	}
 
 	return r

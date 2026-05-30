@@ -49,3 +49,7 @@ meilisearch:
 
 snowflake:
   worker_id: 1
+
+upload:
+  path: ./uploads
+  max_size: 10485760  # 10MB

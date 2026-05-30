@@ -93,7 +93,7 @@ func main() {
 	go mq.StartWorker(ctx, db, prod)
 
 	// 8. 初始化路由
-	r := http.SetRouter(db, prod)
+	r := http.SetRouter(db, prod, config.Conf)
 
 	// 9. 启动 HTTP 服务（非阻塞）
 	addr := fmt.Sprintf(":%d", cfg.Server.Port)

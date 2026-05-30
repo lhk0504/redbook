@@ -156,6 +156,13 @@ func (ac *AuditConsumer) process(ctx context.Context, msg *primitive.MessageExt)
 	// 7. 写入 Bloom Filter（标记笔记存在，用于查询时拦截穿透）
 	pipe.BFAdd(ctx, redis.NOTEISEXISTBLOOM, n.ID)
 
+	// 8. 写入发现页 Feed ZSet（score=发布时间戳，裁剪至最新 1000 条）
+	pipe.ZAdd(ctx, cache.FeedDiscoverKey(), goredis.Z{
+		Score:  float64(n.CreatedAt.UnixMicro()),
+		Member: n.ID,
+	})
+	pipe.ZRemRangeByRank(ctx, cache.FeedDiscoverKey(), 0, -(cache.FeedDiscoverMaxLen + 1))
+
 	if _, err := pipe.Exec(ctx); err != nil {
 		log.Printf("[Audit-Consumer] cache warm error: id=%d err=%v", payload.NoteID, err)
 		// 缓存写入失败不影响业务，只记日志

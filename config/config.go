@@ -25,6 +25,7 @@ type Config struct {
 	RocketMQ RocketMQConfig `mapstructure:"rocketmq"`  // RocketMQ 消息队列配置
 	Meili    MeiliConfig    `mapstructure:"meilisearch"` // Meilisearch 搜索引擎配置
 	Snow     SnowConfig     `mapstructure:"snowflake"` // Snowflake ID 生成器 worker_id
+	Upload   UploadConfig   `mapstructure:"upload"`     // 文件上传配置
 }
 
 // ServerConfig HTTP 服务配置
@@ -106,6 +107,12 @@ type MeiliConfig struct {
 // SnowConfig Snowflake ID 生成器配置
 type SnowConfig struct {
 	WorkerID int64 `mapstructure:"worker_id"` // 工作节点 ID（0~1023），多实例部署时需唯一
+}
+
+// UploadConfig 文件上传配置
+type UploadConfig struct {
+	Path    string `mapstructure:"path"`     // 本地存储路径，如 "./uploads"
+	MaxSize int64  `mapstructure:"max_size"` // 单文件最大字节数，默认 10MB
 }
 
 // Conf 全局配置实例，Init 后可通过此变量读取任意配置项。

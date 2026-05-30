@@ -68,6 +68,17 @@ func UserNotesKey(userID int64) string {
 	return fmt.Sprintf("user:notes:%d", userID)
 }
 
+// FeedDiscoverMaxLen 发现页 Feed ZSet 最大长度。
+const FeedDiscoverMaxLen = 1000
+
+// FeedDiscoverKey 发现页 Feed ZSet key。
+// 格式：feed:discover
+// score = 发布时间戳，member = note_id
+// 裁剪至最新 FeedDiscoverMaxLen 条。
+func FeedDiscoverKey() string {
+	return "feed:discover"
+}
+
 // ============================================================
 // 用户相关 key
 // ============================================================

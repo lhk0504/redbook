@@ -2,10 +2,10 @@ package interaction
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"log"
-	"os"
 	"strconv"
 	"time"
 
@@ -23,6 +23,12 @@ import (
 	"gorm.io/gorm/clause"
 )
 
+//go:embed like_save.lua
+var saveLikeLua string
+
+//go:embed like_remove.lua
+var removeLikeLua string
+
 var (
 	saveLikeScript   *redis.Script
 	removeLikeScript *redis.Script
@@ -38,17 +44,8 @@ const mqSendMaxRetries = 3
 const likeTopic = "redbook-interaction_like"
 
 func init() {
-	base := "scripts/lua"
-	saveBytes, err := os.ReadFile(base + "/like_save.lua")
-	if err != nil {
-		panic("load like_save.lua failed: " + err.Error())
-	}
-	removeBytes, err := os.ReadFile(base + "/like_remove.lua")
-	if err != nil {
-		panic("load like_remove.lua failed: " + err.Error())
-	}
-	saveLikeScript = redis.NewScript(string(saveBytes))
-	removeLikeScript = redis.NewScript(string(removeBytes))
+	saveLikeScript = redis.NewScript(saveLikeLua)
+	removeLikeScript = redis.NewScript(removeLikeLua)
 }
 
 type LikeService struct {

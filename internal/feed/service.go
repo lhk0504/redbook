@@ -2,13 +2,13 @@ package feed
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"fmt"
-	"os"
-	"redbook/internal/note"
 	"strconv"
 	"time"
 
+	"redbook/internal/note"
 	"redbook/internal/pkg/cache"
 	"redbook/internal/pkg/errcode"
 	iredis "redbook/internal/pkg/redis"
@@ -17,6 +17,9 @@ import (
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 )
+
+//go:embed get_hot.lua
+var getHotLua string
 
 // FeedService Feed 流服务。
 type FeedService struct {
@@ -27,12 +30,7 @@ type FeedService struct {
 var getHotScript *redis.Script
 
 func init() {
-	base := "scripts/lua"
-	hotBytes, err := os.ReadFile(base + "/get_hot.lua")
-	if err != nil {
-		panic("get hot lua load fail")
-	}
-	getHotScript = redis.NewScript(string(hotBytes))
+	getHotScript = redis.NewScript(getHotLua)
 }
 
 // NewFeedService 创建 Feed 服务。

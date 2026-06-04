@@ -62,9 +62,9 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 	// 需要登录的接口
 	noteAuth := r.Group("/api/note", middleware.Auth())
 	{
-		noteAuth.POST("", noteHandler.CreateNote)              // 发布笔记
-		noteAuth.POST("/draft", noteHandler.SaveDraft)         // 保存草稿
-		noteAuth.PUT("/:id/publish", noteHandler.PublishDraft) // 草稿转发布
+		noteAuth.POST("", middleware.Idempotency(), noteHandler.CreateNote) // 发布笔记
+		noteAuth.POST("/draft", noteHandler.SaveDraft)                      // 保存草稿
+		noteAuth.PUT("/:id/publish", noteHandler.PublishDraft)              // 草稿转发布
 	}
 
 	// 用户笔记列表（公开接口）

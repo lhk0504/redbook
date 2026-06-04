@@ -2,9 +2,9 @@ package consumer
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"log"
-	"os"
 	"time"
 
 	"redbook/internal/pkg/cache"
@@ -18,23 +18,20 @@ import (
 	"github.com/redis/go-redis/v9"
 )
 
+//go:embed follow_cache_add.lua
+var followCacheAddLua string
+
+//go:embed follow_cache_remove.lua
+var followCacheRemoveLua string
+
 var (
 	followCacheAddScript    *redis.Script
 	followCacheRemoveScript *redis.Script
 )
 
 func init() {
-	base := "scripts/lua"
-	addBytes, err := os.ReadFile(base + "/follow_cache_add.lua")
-	if err != nil {
-		panic("load follow_cache_add.lua failed: " + err.Error())
-	}
-	removeBytes, err := os.ReadFile(base + "/follow_cache_remove.lua")
-	if err != nil {
-		panic("load follow_cache_remove.lua failed: " + err.Error())
-	}
-	followCacheAddScript = redis.NewScript(string(addBytes))
-	followCacheRemoveScript = redis.NewScript(string(removeBytes))
+	followCacheAddScript = redis.NewScript(followCacheAddLua)
+	followCacheRemoveScript = redis.NewScript(followCacheRemoveLua)
 }
 
 // FollowConsumer 关注消费者。

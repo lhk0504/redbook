@@ -76,6 +76,7 @@ var (
 	ErrCodeExpired      = New(10205, "verify code expired", http.StatusBadRequest)                       // 验证码已过期
 	ErrCodeSendFrequent = New(10206, "send too frequently, try again later", http.StatusTooManyRequests) // 验证码发送过于频繁
 	ErrUserDisabled     = New(10223, "user account is disabled", http.StatusForbidden)                   // 用户被禁用
+	ErrAlreadySubmit    = New(10205, "请求已提交", http.StatusBadRequest)                                     // 验证码不正确
 
 	// 笔记相关
 	ErrNoteNotFound     = New(10207, "note not found", http.StatusNotFound)                      // 笔记不存在

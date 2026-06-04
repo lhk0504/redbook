@@ -10,6 +10,7 @@ import (
 	iredis "redbook/internal/pkg/redis"
 	"redbook/internal/user"
 	"strconv"
+	"time"
 
 	"github.com/apache/rocketmq-client-go/v2"
 	"github.com/apache/rocketmq-client-go/v2/consumer"
@@ -69,8 +70,9 @@ func (tc *TimeLineConsumer) process(ctx context.Context, msg *primitive.MessageE
 	// timeline 推送业务采用推拉结合的方式进行，推送策略为，若发布者粉丝数少于1000，则进行推方式，或发布者粉丝数大于1000，优先推送给最近两天登录的用户。其他用户采取拉模式的方式
 	// 1.获取发布者用户信息，得到分数数目
 	var payload struct {
-		NoteID int64 `json:"note_id"`
-		UserID int64 `json:"user_id"`
+		NoteID     int64     `json:"note_id"`
+		UserID     int64     `json:"user_id"`
+		CreateTime time.Time `json:"create_time"`
 	}
 	if err := json.Unmarshal(msg.Body, &payload); err != nil {
 		log.Printf("[Audit-Consumer] unmarshal error: %v", err)
@@ -92,11 +94,12 @@ func (tc *TimeLineConsumer) process(ctx context.Context, msg *primitive.MessageE
 			return nil
 		}
 		data, err := json.Marshal(TimePush{
-			UserId:    payload.UserID,
-			Fans:      fans_int,
-			TaskId:    1,
-			LastFanId: 0,
-			NoteId:    payload.NoteID,
+			UserId:     payload.UserID,
+			Fans:       fans_int,
+			TaskId:     1,
+			LastFanId:  0,
+			NoteId:     payload.NoteID,
+			CreateTime: payload.CreateTime,
 		})
 		if err != nil {
 			return nil

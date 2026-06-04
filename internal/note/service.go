@@ -1,19 +1,23 @@
 package note
 
 import (
+	"bytes"
 	"context"
+	"crypto/md5"
+	"encoding/gob"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"math/rand"
-	"strconv"
-	"time"
-
 	"redbook/internal/middleware"
 	"redbook/internal/mq"
 	"redbook/internal/pkg/cache"
 	"redbook/internal/pkg/errcode"
 	iredis "redbook/internal/pkg/redis"
+	redis_lock "redbook/internal/pkg/redis-lock"
 	"redbook/internal/pkg/snowflake"
+	"strconv"
+	"time"
 
 	"github.com/gin-gonic/gin"
 	redis "github.com/redis/go-redis/v9"
@@ -127,6 +131,19 @@ func (s *NoteService) create(c *gin.Context, req *CreateNoteRequest, status int8
 	//	}
 	//}
 
+	var buf bytes.Buffer
+	if err := gob.NewEncoder(&buf).Encode(req); err != nil {
+		return -1, err
+	}
+	raw := fmt.Sprintf("%s|%s|%s", claims.UserID, c.Request.URL.Path, buf.Bytes())
+	hash := md5.Sum([]byte(raw))
+	client, err := redis_lock.NewRedisLock(c, iredis.Client, hex.EncodeToString(hash[:]))
+	if err != nil {
+		return -1, err
+	}
+	// 加防重复提交锁
+	client.Lock(c)
+	defer client.UnLock(c)
 	// 2. 组装笔记实体
 	noteID := snowflake.GenID()
 	note := &Note{
@@ -145,7 +162,7 @@ func (s *NoteService) create(c *gin.Context, req *CreateNoteRequest, status int8
 	}
 
 	// 3. 事务内写入
-	err := s.db.Transaction(func(tx *gorm.DB) error {
+	err = s.db.Transaction(func(tx *gorm.DB) error {
 		// INSERT t_note
 		if err := tx.WithContext(c).Create(note).Error; err != nil {
 			return err
@@ -175,9 +192,10 @@ func (s *NoteService) create(c *gin.Context, req *CreateNoteRequest, status int8
 		// INSERT t_local_message（审核中状态写入，草稿不触发 MQ）
 		if status == StatusAuditing {
 			payload, _ := json.Marshal(map[string]interface{}{
-				"note_id": note.ID,
-				"user_id": note.UserID,
-				"action":  "publish",
+				"note_id":     note.ID,
+				"user_id":     note.UserID,
+				"action":      "publish",
+				"create_time": note.CreatedAt,
 			})
 			msg := &mq.LocalMessage{
 				ID:          snowflake.GenID(),
@@ -191,7 +209,6 @@ func (s *NoteService) create(c *gin.Context, req *CreateNoteRequest, status int8
 				return err
 			}
 		}
-
 		return nil
 	})
 	if err != nil {

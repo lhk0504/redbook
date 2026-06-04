@@ -13,6 +13,7 @@ package cache
 
 import (
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -141,4 +142,12 @@ func HotMinuteKey(minute string) string {
 
 func HotKey(minute string) string {
 	return fmt.Sprintf("hot:merge:%s", minute)
+}
+
+func FeedTimePushUserInbox(user int64) string {
+	return fmt.Sprintf("feed:timepush:user:inbox:%s", strconv.Itoa(int(user)))
+}
+
+func NoDuplicateKey(key string) string {
+	return fmt.Sprintf("NoDuplicate:%s", key)
 }

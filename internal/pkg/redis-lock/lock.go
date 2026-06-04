@@ -3,10 +3,11 @@ package redis_lock
 import (
 	"context"
 	"fmt"
+	"redbook/internal/pkg/redis-lock/utils"
+
 	"sync/atomic"
 	"time"
 
-	"github.com/lhk/study/redis-lock/utils"
 	"github.com/redis/go-redis/v9"
 )
 

@@ -2,6 +2,7 @@ package http
 
 import (
 	"log"
+	"redbook/internal/notification"
 
 	"redbook/config"
 	"redbook/internal/feed"
@@ -21,6 +22,7 @@ import (
 // db 已连接的 GORM 实例，prod 为 MQ 生产者，内部按模块垂直切片组装 handler/service/repo。
 func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Engine {
 	r := gin.Default()
+	r.Use(middleware.BigIntAsString())
 	if err := r.SetTrustedProxies(nil); err != nil {
 		log.Printf("SetTrustedProxies failed: %v", err)
 	}
@@ -38,11 +40,12 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 	}
 
 	// 用户主页（公开接口）
-	r.GET("/api/user/:uid", userHandler.GetUserProfile)
+	r.GET("/api/user/:id", userHandler.GetUserProfile)
 
 	authGroup := r.Group("/api/user", middleware.Auth())
 	{
 		authGroup.POST("/logout", userHandler.Logout)
+		authGroup.PUT("/profile", userHandler.EditProfile)
 	}
 
 	// —— note 模块 ————————————————————————————————
@@ -65,7 +68,7 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 	}
 
 	// 用户笔记列表（公开接口）
-	r.GET("/api/user/:uid/notes", noteHandler.GetUserNotes)
+	r.GET("/api/user/:id/notes", noteHandler.GetUserNotes)
 
 	// —— interaction 模块 ————————————————————————————————
 	likeService := interaction.NewLikeService(db, prod)
@@ -73,7 +76,7 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 
 	likeAuth := r.Group("/api/like", middleware.Auth())
 	{
-		likeAuth.POST("", likeHandler.Like)          // 点赞/取消点赞
+		likeAuth.POST("", likeHandler.Like)           // 点赞/取消点赞
 		likeAuth.POST("/status", likeHandler.IsLiked) // 是否已点赞
 	}
 
@@ -84,11 +87,11 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 
 	socialAuth := r.Group("/api/user", middleware.Auth())
 	{
-		socialAuth.POST("/:uid/follow", socialHandler.Follow)                // 关注/取关
-		socialAuth.GET("/:uid/follow/status", socialHandler.GetFollowStatus) // 关注状态
-		socialAuth.GET("/:uid/following", socialHandler.GetFollowingList)    // 关注列表
-		socialAuth.GET("/:uid/followers", socialHandler.GetFollowerList)     // 粉丝列表
-		socialAuth.POST("/:uid/block", socialHandler.Block)                  // 拉黑/解除
+		socialAuth.POST("/:id/follow", socialHandler.Follow)                // 关注/取关
+		socialAuth.GET("/:id/follow/status", socialHandler.GetFollowStatus) // 关注状态
+		socialAuth.GET("/:id/following", socialHandler.GetFollowingList)    // 关注列表
+		socialAuth.GET("/:id/followers", socialHandler.GetFollowerList)     // 粉丝列表
+		socialAuth.POST("/:id/block", socialHandler.Block)                  // 拉黑/解除
 	}
 
 	// —— upload 模块 ————————————————————————————————
@@ -104,13 +107,26 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 	r.Static("/uploads", cfg.Upload.Path)
 
 	// —— feed 模块 ————————————————————————————————
-	feedService := feed.NewFeedService(db)
+	feedService := feed.NewFeedService(db, noteService)
 	feedHandler := feed.NewFeedHandler(feedService)
 
 	feedGroup := r.Group("/api/feed")
 	{
 		feedGroup.GET("/discover", feedHandler.DiscoverFeed) // 发现页
+		feedGroup.GET("/hot", feedHandler.GetHotList)        // 热榜
 	}
+	// —— notification 模块 ————————————————————————————————
+	notifRepo := notification.NewNotificationRepository(db)
+	sseManager := notification.NewSSEManager()
+	notifService := notification.NewNotificationService(notifRepo, sseManager)
+	notifHandler := notification.NewNotificationHandler(notifService, sseManager)
 
+	notifAuth := r.Group("/api/notification", middleware.Auth())
+	{
+		notifAuth.GET("", notifHandler.GetNotifications)      // 通知列表
+		notifAuth.GET("/unread", notifHandler.GetUnread)      // 未读计数
+		notifAuth.POST("/read-all", notifHandler.MarkAllRead) // 全部已读
+		notifAuth.GET("/stream", notifHandler.Stream)         // SSE 推送
+	}
 	return r
 }

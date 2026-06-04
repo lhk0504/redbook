@@ -196,9 +196,9 @@ func (us *UserService) GetUserByUID(ctx context.Context, uid string) (*UserInfoR
 }
 
 // GetUserProfile 根据小红书号查询用户主页信息（含计数）。
-func (us *UserService) GetUserProfile(ctx context.Context, uid string) (*UserProfileResponse, error) {
+func (us *UserService) GetUserProfile(ctx context.Context, userID int64) (*UserProfileResponse, error) {
 	// 1. 查用户信息
-	u, err := us.userRepo.QueryUserByUID(ctx, uid)
+	u, err := us.userRepo.QueryUserByID(ctx, userID)
 	if err != nil {
 		return nil, errcode.ErrDB
 	}
@@ -222,6 +222,56 @@ func (us *UserService) GetUserProfile(ctx context.Context, uid string) (*UserPro
 		LikedCount:     uc.LikedCount,
 		CollectedCount: uc.CollectedCount,
 	}, nil
+}
+
+// EditProfile 编辑用户资料。
+func (us *UserService) EditProfile(ctx context.Context, userID int64, req *EditProfileRequest) error {
+	updates := make(map[string]interface{})
+
+	if req.Nickname != "" {
+		updates["nickname"] = req.Nickname
+	}
+	if req.Avatar != "" {
+		updates["avatar"] = req.Avatar
+	}
+	if req.Gender != nil {
+		updates["gender"] = *req.Gender
+	}
+	if req.Birthday != "" {
+		updates["birthday"] = req.Birthday
+	}
+	if req.Bio != "" {
+		updates["bio"] = req.Bio
+	}
+
+	if len(updates) == 0 {
+		return nil
+	}
+
+	if err := us.userRepo.UpdateUserProfile(ctx, userID, updates); err != nil {
+		return errcode.ErrDB
+	}
+
+	// 更新 Redis 缓存中的用户信息
+	us.updateUserCache(ctx, userID)
+
+	return nil
+}
+
+// updateUserCache 异步更新 Redis 中的用户信息缓存。
+func (us *UserService) updateUserCache(ctx context.Context, userID int64) {
+	u, err := us.userRepo.QueryUserByID(ctx, userID)
+	if err != nil || u == nil {
+		return
+	}
+	warmUserCache(ctx, &UserInfoResponse{
+		ID:       u.ID,
+		UID:      u.UID,
+		Nickname: u.Nickname,
+		Avatar:   u.Avatar,
+		Gender:   u.Gender,
+		Bio:      u.Bio,
+	})
 }
 
 // GetUserByID 根据用户 ID 查询用户公开信息。

@@ -19,19 +19,18 @@ func NewSocialHandler(service *SocialService) *SocialHandler {
 
 // Follow 关注/取关。
 //
-//	POST /api/user/:uid/follow
+//	POST /api/user/:id/follow
 //	Header: Authorization: Bearer <access_token>
 //	Body: { "action": 1 }  // 1关注 2取关
 func (h *SocialHandler) Follow(c *gin.Context) {
-	targetUID := c.Param("uid")
-	targetUserID, err := strconv.ParseInt(targetUID, 10, 64)
+	targetID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid uid")
+		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid user id")
 		return
 	}
 
 	var req FollowRequest
-	req.TargetID = targetUserID
+	req.TargetID = targetID
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ErrorWithMsg(c, errcode.ErrInvalidParam, err.Error())
 		return
@@ -52,17 +51,16 @@ func (h *SocialHandler) Follow(c *gin.Context) {
 
 // GetFollowStatus 查询关注状态。
 //
-//	GET /api/user/:uid/follow/status
+//	GET /api/user/:id/follow/status
 //	Header: Authorization: Bearer <access_token>
 func (h *SocialHandler) GetFollowStatus(c *gin.Context) {
-	targetUID := c.Param("uid")
-	targetUserID, err := strconv.ParseInt(targetUID, 10, 64)
+	targetID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid uid")
+		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid user id")
 		return
 	}
 
-	resp, err := h.service.GetFollowStatus(c, targetUserID)
+	resp, err := h.service.GetFollowStatus(c, targetID)
 	if err != nil {
 		if e, ok := err.(*errcode.Error); ok {
 			response.Error(c, e)
@@ -77,12 +75,11 @@ func (h *SocialHandler) GetFollowStatus(c *gin.Context) {
 
 // GetFollowingList 关注列表。
 //
-//	GET /api/user/:uid/following?cursor=0&limit=20
+//	GET /api/user/:id/following?cursor=0&limit=20
 func (h *SocialHandler) GetFollowingList(c *gin.Context) {
-	targetUID := c.Param("uid")
-	targetUserID, err := strconv.ParseInt(targetUID, 10, 64)
+	targetID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid uid")
+		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid user id")
 		return
 	}
 
@@ -92,7 +89,7 @@ func (h *SocialHandler) GetFollowingList(c *gin.Context) {
 		limit = 20
 	}
 
-	users, nextCursor, hasMore, err := h.service.GetFollowingList(c, targetUserID, cursor, limit)
+	users, nextCursor, hasMore, err := h.service.GetFollowingList(c, targetID, cursor, limit)
 	if err != nil {
 		if e, ok := err.(*errcode.Error); ok {
 			response.Error(c, e)
@@ -107,12 +104,11 @@ func (h *SocialHandler) GetFollowingList(c *gin.Context) {
 
 // GetFollowerList 粉丝列表。
 //
-//	GET /api/user/:uid/followers?cursor=0&limit=20
+//	GET /api/user/:id/followers?cursor=0&limit=20
 func (h *SocialHandler) GetFollowerList(c *gin.Context) {
-	targetUID := c.Param("uid")
-	targetUserID, err := strconv.ParseInt(targetUID, 10, 64)
+	targetID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid uid")
+		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid user id")
 		return
 	}
 
@@ -122,7 +118,7 @@ func (h *SocialHandler) GetFollowerList(c *gin.Context) {
 		limit = 20
 	}
 
-	users, nextCursor, hasMore, err := h.service.GetFollowerList(c, targetUserID, cursor, limit)
+	users, nextCursor, hasMore, err := h.service.GetFollowerList(c, targetID, cursor, limit)
 	if err != nil {
 		if e, ok := err.(*errcode.Error); ok {
 			response.Error(c, e)
@@ -137,19 +133,18 @@ func (h *SocialHandler) GetFollowerList(c *gin.Context) {
 
 // Block 拉黑/解除拉黑。
 //
-//	POST /api/user/:uid/block
+//	POST /api/user/:id/block
 //	Header: Authorization: Bearer <access_token>
 //	Body: { "action": 1 }  // 1拉黑 2解除
 func (h *SocialHandler) Block(c *gin.Context) {
-	targetUID := c.Param("uid")
-	targetUserID, err := strconv.ParseInt(targetUID, 10, 64)
+	targetID, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
-		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid uid")
+		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid user id")
 		return
 	}
 
 	var req BlacklistRequest
-	req.TargetID = targetUserID
+	req.TargetID = targetID
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.ErrorWithMsg(c, errcode.ErrInvalidParam, err.Error())
 		return

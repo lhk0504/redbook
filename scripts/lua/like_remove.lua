@@ -5,7 +5,7 @@
 -- KEYS[4] = user:count:{author_id}   作者计数 Hash（含 liked_count 字段）
 -- ARGV[1] = note_id
 -- ARGV[2] = user_id
--- 返回：like_count（笔记最新点赞数）
+-- 返回：like_count（笔记最新点赞数），-1（未赞过，操作无效）
 
 local user_like_zset = KEYS[1]
 local note_like_zset = KEYS[2]
@@ -14,9 +14,9 @@ local author_count_hash = KEYS[4]
 local note_id = ARGV[1]
 local user_id = ARGV[2]
 
--- 未赞过则直接返回当前 like_count（幂等）
+-- 未赞过则返回 -1（操作无效）
 if not redis.call('ZSCORE', user_like_zset, note_id) then
-    return tonumber(redis.call('HGET', note_hash, 'like_count')) or 0
+    return -1
 end
 
 -- 从两个 ZSet 中移除

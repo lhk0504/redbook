@@ -19,6 +19,11 @@ func NewUploadHandler(service *UploadService) *UploadHandler {
 	return &UploadHandler{service: service}
 }
 
+// UploadResponse 上传响应。
+type UploadResponse struct {
+	URL string `json:"url"` // 文件访问路径
+}
+
 // UploadImage 上传图片。
 //
 //	POST /api/upload/image
@@ -46,5 +51,5 @@ func (h *UploadHandler) UploadImage(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{"url": url})
+	response.Success(c, UploadResponse{URL: url})
 }

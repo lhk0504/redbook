@@ -60,8 +60,7 @@ func NewLikeService(db *gorm.DB, prod producer.Producer) *LikeService {
 	return &LikeService{db: db, prod: prod}
 }
 
-// Like 点赞/取消点赞。
-// action=1 点赞，action=2 取消点赞。
+// Like 点赞/取消点赞。// action=1 点赞，action=2 取消点赞。
 func (ls *LikeService) Like(ctx *gin.Context, req *LikeRequest) (*LikeResponse, error) {
 	claims := middleware.GetClaims(ctx)
 	if claims == nil {
@@ -114,6 +113,11 @@ func (ls *LikeService) like(ctx *gin.Context, userID, noteID int64) (*LikeRespon
 		return nil, errcode.ErrRedis
 	}
 
+	// -1 表示已赞过，操作无效
+	if count == -1 {
+		return nil, errcode.ErrAlreadyLiked
+	}
+
 	ls.sendInteractionMsg(ctx, "like:add", userID, noteID)
 
 	return &LikeResponse{
@@ -135,6 +139,11 @@ func (ls *LikeService) unlike(ctx *gin.Context, userID, noteID int64) (*LikeResp
 	).Int64()
 	if err != nil {
 		return nil, errcode.ErrRedis
+	}
+
+	// -1 表示未赞过，操作无效
+	if count == -1 {
+		return nil, errcode.ErrNotLiked
 	}
 
 	ls.sendInteractionMsg(ctx, "like:remove", userID, noteID)

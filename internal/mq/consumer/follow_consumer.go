@@ -9,6 +9,7 @@ import (
 
 	"redbook/internal/pkg/cache"
 	iredis "redbook/internal/pkg/redis"
+	"redbook/internal/social"
 
 	"github.com/apache/rocketmq-client-go/v2"
 	"github.com/apache/rocketmq-client-go/v2/consumer"
@@ -37,14 +38,14 @@ func init() {
 }
 
 // FollowConsumer 关注消费者。
-// 监听 redbook-social_follow topic，异步更新 Redis 缓存（ZSet + 计数 Hash）。
-// DB 写入已在 Service 层同步完成，此处只负责缓存更新。
+// 监听 redbook-social_follow topic，异步更新 Redis 缓存 + DB 计数。
 type FollowConsumer struct {
-	consumer rocketmq.PushConsumer
+	consumer   rocketmq.PushConsumer
+	followRepo *social.SocialRepository
 }
 
-func NewFollowConsumer(nameServer string) (*FollowConsumer, error) {
-	fc := &FollowConsumer{}
+func NewFollowConsumer(nameServer string, followRepo *social.SocialRepository) (*FollowConsumer, error) {
+	fc := &FollowConsumer{followRepo: followRepo}
 
 	rlog.SetLogLevel("warn")
 
@@ -101,18 +102,34 @@ func (fc *FollowConsumer) process(ctx context.Context, msg *primitive.MessageExt
 	switch payload.Action {
 	case "follow:add":
 		ts := time.Now().UnixMicro()
+		// Redis 缓存更新
 		_, err := followCacheAddScript.Run(ctx, iredis.Client, keys,
 			payload.TargetID, payload.UserID, ts,
 		).Result()
 		if err != nil {
 			return err
 		}
+		// DB 计数更新
+		if err := fc.followRepo.UpdateFollowCount(ctx, payload.UserID, 1); err != nil {
+			return err
+		}
+		if err := fc.followRepo.UpdateFollowerCount(ctx, payload.TargetID, 1); err != nil {
+			return err
+		}
 
 	case "follow:remove":
+		// Redis 缓存更新
 		_, err := followCacheRemoveScript.Run(ctx, iredis.Client, keys,
 			payload.TargetID, payload.UserID,
 		).Result()
 		if err != nil {
+			return err
+		}
+		// DB 计数更新
+		if err := fc.followRepo.UpdateFollowCount(ctx, payload.UserID, -1); err != nil {
+			return err
+		}
+		if err := fc.followRepo.UpdateFollowerCount(ctx, payload.TargetID, -1); err != nil {
 			return err
 		}
 

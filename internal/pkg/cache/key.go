@@ -123,3 +123,22 @@ func UserFollowersKey(userID int64) string {
 func UserBlockingKey(userID int64) string {
 	return fmt.Sprintf("user:blocking:%d", userID)
 }
+
+// UserUnreadKey 用户未读通知计数 Hash key。
+// 格式：user:unread:{user_id}
+// 字段：like, follow, comment
+func UserUnreadKey(userID int64) string {
+	return fmt.Sprintf("user:unread:%d", userID)
+}
+
+// 获取维护当前分钟的桶
+
+func HotMinuteKey(minute string) string {
+	return fmt.Sprintf("hot:minute:%s", minute)
+}
+
+// 获取当前分钟已经合并的热度排行榜，避免在同一分钟内多次合并
+
+func HotKey(minute string) string {
+	return fmt.Sprintf("hot:merge:%s", minute)
+}

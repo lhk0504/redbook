@@ -36,13 +36,11 @@ func (h *NoteHandler) GetNoteDetail(c *gin.Context) {
 
 // GetUserNotes 查询用户笔记列表（公开接口，游标分页）。
 //
-//	GET /api/user/:uid/notes?cursor=0&limit=10
-//
-// 基于 user:notes:{uid} ZSet + 批量缓存查询。
+//	GET /api/user/:id/notes?cursor=0&limit=10
 func (h *NoteHandler) GetUserNotes(c *gin.Context) {
-	uid := c.Param("uid")
-	if uid == "" {
-		response.Error(c, errcode.ErrInvalidParam)
+	userID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid user id")
 		return
 	}
 
@@ -50,15 +48,6 @@ func (h *NoteHandler) GetUserNotes(c *gin.Context) {
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 	if limit <= 0 || limit > 50 {
 		limit = 10
-	}
-
-	// uid 是小红书号，需要先查 user_id
-	// 这里直接用 uid 作为 user_id（Snowflake ID 也是 int64）
-	// 如果 uid 是短字符串号，需要先查 t_user 表转换
-	userID, err := strconv.ParseInt(uid, 10, 64)
-	if err != nil {
-		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid uid")
-		return
 	}
 
 	notes, nextCursor, hasMore, err := h.noteService.GetUserNotes(c, userID, cursor, limit)
@@ -152,5 +141,5 @@ func (h *NoteHandler) PublishDraft(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{"message": "published"})
+	response.Success(c, nil)
 }

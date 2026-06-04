@@ -46,9 +46,10 @@ func (s *UploadService) SaveImage(c *gin.Context, file *multipart.FileHeader) (s
 		return "", fmt.Errorf("unsupported file type: %s", ext)
 	}
 
-	// 3. 构建存储路径 uploads/YYYY/MM/DD/{id}.{ext}
+	// 3. 构建存储路径 YYYY/MM/DD/{id}.{ext}
+	// basePath 已经是 ./uploads，不需要再拼 uploads 前缀
 	now := time.Now()
-	relDir := filepath.Join("uploads",
+	relDir := filepath.Join(
 		fmt.Sprintf("%04d", now.Year()),
 		fmt.Sprintf("%02d", now.Month()),
 		fmt.Sprintf("%02d", now.Day()),
@@ -81,6 +82,6 @@ func (s *UploadService) SaveImage(c *gin.Context, file *multipart.FileHeader) (s
 		return "", fmt.Errorf("save file: %w", err)
 	}
 
-	// 7. 返回相对 URL 路径
-	return "/" + filepath.Join(relDir, filename), nil
+	// 7. 返回 URL 路径（前端直接用作 img src）
+	return "/uploads/" + filepath.Join(relDir, filename), nil
 }

@@ -41,3 +41,20 @@ func (h *FeedHandler) DiscoverFeed(c *gin.Context) {
 
 	response.CursorPaginated(c, items, nextCursor, hasMore)
 }
+
+// GetHotList 获取热榜。
+//
+//	GET /api/feed/hot
+func (h *FeedHandler) GetHotList(c *gin.Context) {
+	hots, err := h.service.GetHotList(c)
+	if err != nil {
+		if e, ok := err.(*errcode.Error); ok {
+			response.Error(c, e)
+		} else {
+			response.Error(c, errcode.ErrInternal)
+		}
+		return
+	}
+
+	response.Success(c, hots)
+}

@@ -7,7 +7,7 @@
 -- ARGV[2] = user_id
 -- ARGV[3] = timestamp
 -- ARGV[4] = max_len（笔记点赞用户列表最大长度）
--- 返回：like_count（笔记最新点赞数）
+-- 返回：like_count（笔记最新点赞数），-1（已赞过，操作无效）
 
 local user_like_zset = KEYS[1]
 local note_like_zset = KEYS[2]
@@ -18,9 +18,9 @@ local user_id = ARGV[2]
 local ts = ARGV[3]
 local max_len = tonumber(ARGV[4])
 
--- 已赞则直接返回当前 like_count（幂等）
+-- 已赞则返回 -1（操作无效）
 if redis.call('ZSCORE', user_like_zset, note_id) then
-    return tonumber(redis.call('HGET', note_hash, 'like_count')) or 0
+    return -1
 end
 
 -- 写入用户点赞列表（全量保留）

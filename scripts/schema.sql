@@ -201,21 +201,18 @@ CREATE TABLE `t_blacklist` (
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='黑名单表（逻辑删除）';
 
 -- -----------------------------------------------------
--- 16. 通知表
+-- 16. 通知表（简化版，未读逻辑由 Redis 计数器管理）
 -- -----------------------------------------------------
 CREATE TABLE `t_notification` (
-  `id`          BIGINT       NOT NULL COMMENT 'Snowflake ID',
-  `user_id`     BIGINT       NOT NULL COMMENT '接收者ID',
-  `sender_id`   BIGINT       NOT NULL DEFAULT 0 COMMENT '触发者ID，0=系统',
-  `type`        TINYINT      NOT NULL COMMENT '1点赞 2收藏 3评论 4关注 5系统',
-  `target_type` TINYINT      NOT NULL DEFAULT 0 COMMENT '1笔记 2评论',
-  `target_id`   BIGINT       NOT NULL DEFAULT 0 COMMENT '目标ID',
-  `content`     VARCHAR(255) NOT NULL DEFAULT '' COMMENT '通知摘要',
-  `is_read`     TINYINT      NOT NULL DEFAULT 0 COMMENT '0未读 1已读',
-  `created_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
-  `updated_at`  DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+  `id`         BIGINT       NOT NULL COMMENT 'Snowflake ID',
+  `user_id`    BIGINT       NOT NULL COMMENT '接收者ID',
+  `sender_id`  BIGINT       NOT NULL DEFAULT 0 COMMENT '触发者ID，0=系统',
+  `type`       TINYINT      NOT NULL COMMENT '1点赞 2评论 3关注 5系统',
+  `target_id`  BIGINT       NOT NULL DEFAULT 0 COMMENT '目标ID（笔记ID/评论ID）',
+  `content`    VARCHAR(255) NOT NULL DEFAULT '' COMMENT '通知摘要',
+  `created_at` DATETIME     NOT NULL DEFAULT CURRENT_TIMESTAMP,
   PRIMARY KEY (`id`),
-  KEY `idx_user_read` (`user_id`, `is_read`, `created_at`)
+  KEY `idx_user_created` (`user_id`, `created_at`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci COMMENT='通知表';
 
 -- -----------------------------------------------------

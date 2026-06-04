@@ -69,6 +69,11 @@ func (ur *UserRepository) QueryUserByID(ctx context.Context, id int64) (*User, e
 	return &user, nil
 }
 
+// UpdateUserProfile 更新用户资料（只更新非零值字段）。
+func (ur *UserRepository) UpdateUserProfile(ctx context.Context, userID int64, updates map[string]interface{}) error {
+	return ur.db.WithContext(ctx).Model(&User{}).Where("id = ?", userID).Updates(updates).Error
+}
+
 // QueryUsersByIDs 根据用户 ID 列表批量查询用户。
 func (ur *UserRepository) QueryUsersByIDs(ctx context.Context, ids []int64) ([]User, error) {
 	var users []User

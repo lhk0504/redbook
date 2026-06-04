@@ -2,7 +2,10 @@ package feed
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"redbook/internal/note"
 	"strconv"
 	"time"
 
@@ -17,12 +20,27 @@ import (
 
 // FeedService Feed 流服务。
 type FeedService struct {
-	db *gorm.DB
+	db          *gorm.DB
+	noteService *note.NoteService
+}
+
+var getHotScript *redis.Script
+
+func init() {
+	base := "scripts/lua"
+	hotBytes, err := os.ReadFile(base + "/get_hot.lua")
+	if err != nil {
+		panic("get hot lua load fail")
+	}
+	getHotScript = redis.NewScript(string(hotBytes))
 }
 
 // NewFeedService 创建 Feed 服务。
-func NewFeedService(db *gorm.DB) *FeedService {
-	return &FeedService{db: db}
+func NewFeedService(db *gorm.DB, noteService *note.NoteService) *FeedService {
+	return &FeedService{
+		db:          db,
+		noteService: noteService,
+	}
 }
 
 // FeedItem Feed 列表项。
@@ -31,7 +49,7 @@ type FeedItem struct {
 	UserID    int64     `json:"user_id"`
 	Title     string    `json:"title"`
 	Content   string    `json:"content"`
-	Images    string    `json:"images"`
+	Images    []string  `json:"images"`
 	City      string    `json:"city"`
 	CreatedAt time.Time `json:"created_at"`
 }
@@ -157,12 +175,14 @@ func (s *FeedService) batchGetFromDB(ctx context.Context, ids []int64) ([]*FeedI
 
 	results := make([]*FeedItem, len(notes))
 	for i, n := range notes {
+		var images []string
+		json.Unmarshal([]byte(n.Images), &images)
 		results[i] = &FeedItem{
 			ID:        n.ID,
 			UserID:    n.UserID,
 			Title:     n.Title,
 			Content:   n.Content,
-			Images:    n.Images,
+			Images:    images,
 			City:      n.City,
 			CreatedAt: n.CreatedAt,
 		}
@@ -176,12 +196,15 @@ func parseNoteCache(data map[string]string) *FeedItem {
 	userID, _ := strconv.ParseInt(data["user_id"], 10, 64)
 	createdAt, _ := time.Parse(time.RFC3339, data["created_at"])
 
+	var images []string
+	json.Unmarshal([]byte(data["images"]), &images)
+
 	return &FeedItem{
 		ID:        id,
 		UserID:    userID,
 		Title:     data["title"],
 		Content:   data["content"],
-		Images:    data["images"],
+		Images:    images,
 		City:      data["city"],
 		CreatedAt: createdAt,
 	}
@@ -221,15 +244,52 @@ func (s *FeedService) getFromDB(ctx context.Context, cursor int64, limit int) ([
 
 	results := make([]*FeedItem, len(notes))
 	for i, n := range notes {
+		var images []string
+		json.Unmarshal([]byte(n.Images), &images)
 		results[i] = &FeedItem{
 			ID:        n.ID,
 			UserID:    n.UserID,
 			Title:     n.Title,
 			Content:   n.Content,
-			Images:    n.Images,
+			Images:    images,
 			City:      n.City,
 			CreatedAt: n.CreatedAt,
 		}
 	}
 	return results, nil
+}
+
+func (s *FeedService) GetHotList(ctx *gin.Context) ([]HotResponse, error) {
+	now := time.Now()
+	truncated := now.Truncate(time.Minute)
+	minuteStr := truncated.Format("200601021504")
+	nowMinute := cache.HotMinuteKey(minuteStr)
+	hotKey := cache.HotKey(minuteStr)
+	keys := make([]string, 0, 62)
+	keys = append(keys, nowMinute)
+	keys = append(keys, hotKey)
+	for i := 0; i < 60; i++ {
+		lastTime := truncated.Add(-time.Minute * time.Duration(i))
+		keys = append(keys, cache.HotMinuteKey(lastTime.Format("200601021504")))
+	}
+	result, err := getHotScript.Run(ctx, iredis.Client, keys).Result()
+	if err != nil {
+		return nil, err
+	}
+	noteIds, ok := result.([]string)
+	if !ok || len(noteIds) == 0 {
+		return []HotResponse{}, nil
+	}
+	details, err := s.noteService.BatchGetNotes(ctx, noteIds)
+	if err != nil {
+		return nil, err
+	}
+	hots := make([]HotResponse, 0, 10)
+	for _, detail := range details {
+		hots = append(hots, HotResponse{
+			NoteID: strconv.FormatInt(detail.ID, 10),
+			Title:  detail.Title,
+		})
+	}
+	return hots, nil
 }

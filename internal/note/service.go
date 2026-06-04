@@ -290,7 +290,7 @@ func (s *NoteService) GetUserNotes(ctx *gin.Context, userID int64, cursor int64,
 	}
 
 	// 批量查询笔记详情（优先缓存，缺失回源 MySQL）
-	notes, err := s.batchGetNotes(ctx, noteIDStrs)
+	notes, err := s.BatchGetNotes(ctx, noteIDStrs)
 	if err != nil {
 		return nil, 0, false, err
 	}
@@ -351,19 +351,19 @@ func (s *NoteService) getNoteFromDB(ctx context.Context, noteID int64) (*NoteDet
 	author, _ := s.userQ.GetUserByID(ctx, n.UserID)
 
 	resp := &NoteDetailResponse{
-		ID:        n.ID,
-		UserID:    n.UserID,
-		Title:     n.Title,
-		Content:   n.Content,
-		Images:    []string(n.Images),
-		Tags:      []string(n.Tags),
-		Type:      n.Type,
-		City:      n.City,
-		CreatedAt: n.CreatedAt,
-		LikeCount:     nc.LikeCount,
-		CollectCount:  nc.CollectCount,
-		CommentCount:  nc.CommentCount,
-		ViewCount:     uint(nc.ViewCount),
+		ID:           n.ID,
+		UserID:       n.UserID,
+		Title:        n.Title,
+		Content:      n.Content,
+		Images:       []string(n.Images),
+		Tags:         []string(n.Tags),
+		Type:         n.Type,
+		City:         n.City,
+		CreatedAt:    n.CreatedAt,
+		LikeCount:    nc.LikeCount,
+		CollectCount: nc.CollectCount,
+		CommentCount: nc.CommentCount,
+		ViewCount:    uint(nc.ViewCount),
 	}
 
 	if author != nil {
@@ -402,7 +402,7 @@ func warmNoteCache(ctx context.Context, resp *NoteDetailResponse) {
 
 // batchGetNotes 批量查询笔记详情：Pipeline 批量查笔记 Hash + 用户 Hash，
 // 对缓存缺失的 noteID 回源 MySQL 查询并回填缓存。
-func (s *NoteService) batchGetNotes(ctx *gin.Context, noteIDs []string) ([]*NoteDetailResponse, error) {
+func (s *NoteService) BatchGetNotes(ctx *gin.Context, noteIDs []string) ([]*NoteDetailResponse, error) {
 	if len(noteIDs) == 0 {
 		return nil, nil
 	}
@@ -513,19 +513,19 @@ func (s *NoteService) batchGetFromDB(ctx context.Context, noteIDs []int64) ([]*N
 		nc := countMap[n.ID]
 		author := authorMap[n.UserID]
 		resp := &NoteDetailResponse{
-			ID:        n.ID,
-			UserID:    n.UserID,
-			Title:     n.Title,
-			Content:   n.Content,
-			Images:    []string(n.Images),
-			Tags:      []string(n.Tags),
-			Type:      n.Type,
-			City:      n.City,
-			CreatedAt: n.CreatedAt,
-			LikeCount:     nc.LikeCount,
-			CollectCount:  nc.CollectCount,
-			CommentCount:  nc.CommentCount,
-			ViewCount:     uint(nc.ViewCount),
+			ID:           n.ID,
+			UserID:       n.UserID,
+			Title:        n.Title,
+			Content:      n.Content,
+			Images:       []string(n.Images),
+			Tags:         []string(n.Tags),
+			Type:         n.Type,
+			City:         n.City,
+			CreatedAt:    n.CreatedAt,
+			LikeCount:    nc.LikeCount,
+			CollectCount: nc.CollectCount,
+			CommentCount: nc.CommentCount,
+			ViewCount:    uint(nc.ViewCount),
 		}
 		if author != nil {
 			resp.AuthorUID = author.UID

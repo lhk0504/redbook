@@ -1,6 +1,8 @@
 package user
 
 import (
+	"strconv"
+
 	"redbook/internal/middleware"
 	"redbook/internal/pkg/errcode"
 	"redbook/internal/pkg/response"
@@ -45,7 +47,7 @@ func (h *UserHandler) CreateUser(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{"message": "user created"})
+	response.Success(c, nil)
 }
 
 // Login 用户登录。
@@ -150,20 +152,49 @@ func (h *UserHandler) Logout(c *gin.Context) {
 		return
 	}
 
-	response.Success(c, gin.H{"message": "logged out"})
+	response.Success(c, nil)
+}
+
+// EditProfile 编辑个人资料。
+//
+//	PUT /api/user/profile
+//	Header: Authorization: Bearer <access_token>
+func (h *UserHandler) EditProfile(c *gin.Context) {
+	claims := middleware.GetClaims(c)
+	if claims == nil {
+		response.Error(c, errcode.ErrUnauthorized)
+		return
+	}
+
+	var req EditProfileRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.ErrorWithMsg(c, errcode.ErrInvalidParam, err.Error())
+		return
+	}
+
+	if err := h.userService.EditProfile(c, claims.UserID, &req); err != nil {
+		if e, ok := err.(*errcode.Error); ok {
+			response.Error(c, e)
+		} else {
+			response.Error(c, errcode.ErrInternal)
+		}
+		return
+	}
+
+	response.Success(c, nil)
 }
 
 // GetUserProfile 获取用户主页（公开接口）。
 //
-//	GET /api/user/:uid
+//	GET /api/user/:id
 func (h *UserHandler) GetUserProfile(c *gin.Context) {
-	uid := c.Param("uid")
-	if uid == "" {
-		response.Error(c, errcode.ErrInvalidParam)
+	userID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid user id")
 		return
 	}
 
-	resp, err := h.userService.GetUserProfile(c, uid)
+	resp, err := h.userService.GetUserProfile(c, userID)
 	if err != nil {
 		if e, ok := err.(*errcode.Error); ok {
 			response.Error(c, e)

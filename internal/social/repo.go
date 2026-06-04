@@ -137,3 +137,19 @@ func (r *SocialRepository) QueryUserCount(ctx context.Context, userID int64) (*U
 	}
 	return &uc, nil
 }
+
+// UpdateFollowCount 更新关注数（delta 为正数加，负数减）。
+func (r *SocialRepository) UpdateFollowCount(ctx context.Context, userID int64, delta int) error {
+	return r.db.WithContext(ctx).
+		Model(&UserCount{}).
+		Where("user_id = ?", userID).
+		Update("following_count", gorm.Expr("GREATEST(following_count + ?, 0)", delta)).Error
+}
+
+// UpdateFollowerCount 更新粉丝数（delta 为正数加，负数减）。
+func (r *SocialRepository) UpdateFollowerCount(ctx context.Context, userID int64, delta int) error {
+	return r.db.WithContext(ctx).
+		Model(&UserCount{}).
+		Where("user_id = ?", userID).
+		Update("follower_count", gorm.Expr("GREATEST(follower_count + ?, 0)", delta)).Error
+}

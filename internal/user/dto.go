@@ -37,6 +37,15 @@ type UserInfoResponse struct {
 	Bio      string `json:"bio"`      // 个人简介
 }
 
+// EditProfileRequest 编辑资料请求体。
+type EditProfileRequest struct {
+	Nickname string `json:"nickname"`                    // 昵称
+	Avatar   string `json:"avatar"`                      // 头像 URL
+	Gender   *int8  `json:"gender"`                      // 0未知 1男 2女（指针区分未传和0）
+	Birthday string `json:"birthday"`                    // 生日，格式 YYYY-MM-DD
+	Bio      string `json:"bio"      binding:"max=255"`  // 个人简介
+}
+
 // UserProfileResponse 用户主页信息（含计数）。
 type UserProfileResponse struct {
 	UID            string `json:"uid"`             // 小红书号

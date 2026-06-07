@@ -76,3 +76,11 @@ func RateLimitByUserID(rate float64, capacity int64) gin.HandlerFunc {
 func RateLimitByIP(rate float64, capacity int64) gin.HandlerFunc {
 	return RateLimit(RateLimitConfig{Rate: rate, Capacity: capacity}, ByIP)
 }
+
+// RateLimitGlobal 返回全局限流中间件。
+// 所有请求共享同一个令牌桶，保护服务整体不被打爆。
+func RateLimitGlobal(rate float64, capacity int64) gin.HandlerFunc {
+	return RateLimit(RateLimitConfig{Rate: rate, Capacity: capacity}, func(c *gin.Context) string {
+		return "global"
+	})
+}

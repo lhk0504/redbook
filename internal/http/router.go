@@ -87,11 +87,11 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 
 	socialAuth := r.Group("/api/user", middleware.Auth())
 	{
-		socialAuth.POST("/:id/follow", socialHandler.Follow)                // 关注/取关
+		socialAuth.POST("/:id/follow", middleware.RateLimitByIP(20, 30), middleware.RateLimitByUserID(10, 15), socialHandler.Follow) // 关注/取关（双层限流）
 		socialAuth.GET("/:id/follow/status", socialHandler.GetFollowStatus) // 关注状态
 		socialAuth.GET("/:id/following", socialHandler.GetFollowingList)    // 关注列表
 		socialAuth.GET("/:id/followers", socialHandler.GetFollowerList)     // 粉丝列表
-		socialAuth.POST("/:id/block", socialHandler.Block)                  // 拉黑/解除
+		socialAuth.POST("/:id/block", middleware.RateLimitByUserID(5, 10), socialHandler.Block) // 拉黑/解除
 	}
 
 	// —— upload 模块 ————————————————————————————————

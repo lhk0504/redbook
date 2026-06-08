@@ -10,11 +10,13 @@ import (
 	"syscall"
 
 	"redbook/config"
+	"redbook/internal/comment"
 	"redbook/internal/http"
 	"redbook/internal/middleware"
 	"redbook/internal/mq"
 	"redbook/internal/mq/consumer"
 	"redbook/internal/mq/producer"
+	"redbook/internal/pkg/mongodb"
 	redisPkg "redbook/internal/pkg/redis"
 	"redbook/internal/pkg/snowflake"
 	"redbook/internal/social"
@@ -57,6 +59,17 @@ func main() {
 	}
 	fmt.Println("redis connected")
 
+	// 5.1 连接 MongoDB
+	if err := mongodb.Init(&cfg.MongoDB); err != nil {
+		log.Fatalf("connect mongodb failed: %v", err)
+	}
+
+	// 创建评论索引
+	commentRepo := comment.NewCommentRepository()
+	if err := commentRepo.CreateIndexes(context.Background()); err != nil {
+		log.Fatalf("create comment indexes failed: %v", err)
+	}
+
 	// 6. 初始化 RocketMQ 生产者
 	prod, err := producer.NewRocketMQProducer(
 		cfg.RocketMQ.NameServer,
@@ -98,6 +111,14 @@ func main() {
 		log.Fatalf("init notification consumer failed: %v", err)
 	}
 	defer notifConsumer.Shutdown()
+
+	// 7.4 启动评论 Consumer
+	commentConsumer, err := consumer.NewCommentConsumer(cfg.RocketMQ.NameServer)
+	if err != nil {
+		log.Fatalf("init comment consumer failed: %v", err)
+	}
+	defer commentConsumer.Shutdown()
+
 	// 8. 启动后台 worker（轮询本地消息表 → 发送到 MQ）
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

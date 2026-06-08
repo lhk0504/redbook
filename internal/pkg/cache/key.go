@@ -151,3 +151,13 @@ func FeedTimePushUserInbox(user int64) string {
 func NoDuplicateKey(key string) string {
 	return fmt.Sprintf("NoDuplicate:%s", key)
 }
+
+// NoteCommentsKey 笔记一级评论缓存 ZSet key。
+// 格式：note:comments:{note_id}
+// score = 评论时间戳，member = 评论 ID
+// 缓存最近 100 条一级评论。
+const NoteCommentsMaxLen = 100
+
+func NoteCommentsKey(noteID int64) string {
+	return fmt.Sprintf("note:comments:%d", noteID)
+}

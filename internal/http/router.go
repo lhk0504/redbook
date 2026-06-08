@@ -5,6 +5,7 @@ import (
 	"redbook/internal/notification"
 
 	"redbook/config"
+	"redbook/internal/comment"
 	"redbook/internal/feed"
 	"redbook/internal/interaction"
 	"redbook/internal/middleware"
@@ -128,5 +129,20 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 		notifAuth.POST("/read-all", notifHandler.MarkAllRead) // 全部已读
 		notifAuth.GET("/stream", notifHandler.Stream)         // SSE 推送
 	}
+
+	// —— comment 模块 ————————————————————————————————
+	commentRepo := comment.NewCommentRepository()
+	commentService := comment.NewCommentService(db, commentRepo, prod)
+	commentHandler := comment.NewCommentHandler(commentService)
+
+	commentAuth := r.Group("/api/comment", middleware.Auth())
+	{
+		commentAuth.POST("", commentHandler.CreateComment)
+		commentAuth.POST("/:id/reply", commentHandler.ReplyComment)
+		commentAuth.DELETE("/:id", commentHandler.DeleteComment)
+	}
+	r.GET("/api/comment/:id/replies", commentHandler.ListReplies)
+	r.GET("/api/note/:id/comments", commentHandler.ListComments)
+
 	return r
 }

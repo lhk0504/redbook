@@ -78,7 +78,7 @@ func (tc *TimeLineConsumer) process(ctx context.Context, msg *primitive.MessageE
 		log.Printf("[Audit-Consumer] unmarshal error: %v", err)
 		return nil // 解析失败不重试，丢弃消息
 	}
-	userInfo, err := tc.GetUserProfile(ctx, payload.UserID)
+	userInfo, err := tc.GetUserProfile(ctx, payload.UserID, 0)
 	if err != nil {
 		return err
 	}

@@ -2,13 +2,14 @@ package user
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"time"
 
 	"redbook/internal/pkg/cache"
 	"redbook/internal/pkg/errcode"
 	"redbook/internal/pkg/jwt"
-	"redbook/internal/pkg/redis"
+	iredis "redbook/internal/pkg/redis"
 	"redbook/internal/pkg/snowflake"
 
 	"golang.org/x/crypto/bcrypt"
@@ -52,7 +53,7 @@ func (us *UserService) CreateUser(ctx context.Context, user *User) error {
 	}
 
 	// 写入用户布隆过滤器
-	redis.Client.Do(ctx, "BF.ADD", redis.USERISEXISTBLOOM, user.ID)
+	iredis.Client.Do(ctx, "BF.ADD", iredis.USERISEXISTBLOOM, user.ID)
 
 	return nil
 }
@@ -83,7 +84,7 @@ func (us *UserService) Login(ctx context.Context, phone, password string) (*Logi
 	}
 
 	// 4. 将两个 token 的 jti 存入 Redis 白名单
-	pipe := redis.Client.Pipeline()
+	pipe := iredis.Client.Pipeline()
 	pipe.Set(ctx, cache.AccessKey(u.UID, accessClaims.JTI), "1",
 		time.Duration(accessClaims.ExpiresAt.Time.Sub(time.Now())))
 	pipe.Set(ctx, cache.RefreshKey(u.UID, refreshClaims.JTI), "1",
@@ -94,6 +95,7 @@ func (us *UserService) Login(ctx context.Context, phone, password string) (*Logi
 
 	// 5. 返回结果
 	return &LoginResponse{
+		ID:           u.ID,
 		UID:          u.UID,
 		Nickname:     u.Nickname,
 		Avatar:       u.Avatar,
@@ -112,7 +114,7 @@ func (us *UserService) Refresh(ctx context.Context, refreshTokenStr string) (*Lo
 
 	// 2. 检查 Redis 白名单
 	refreshKey := cache.RefreshKey(claims.UID, claims.JTI)
-	exists, err := redis.Client.Exists(ctx, refreshKey).Result()
+	exists, err := iredis.Client.Exists(ctx, refreshKey).Result()
 	if err != nil {
 		return nil, errcode.ErrRedis
 	}
@@ -121,7 +123,7 @@ func (us *UserService) Refresh(ctx context.Context, refreshTokenStr string) (*Lo
 	}
 
 	// 3. 删除旧的 refresh token（防止重放攻击）
-	pipe := redis.Client.Pipeline()
+	pipe := iredis.Client.Pipeline()
 	pipe.Del(ctx, refreshKey)
 
 	// 4. 签发新的双 token
@@ -143,6 +145,7 @@ func (us *UserService) Refresh(ctx context.Context, refreshTokenStr string) (*Lo
 	u, err := us.userRepo.QueryUserByUID(ctx, claims.UID)
 	if err != nil {
 		return &LoginResponse{
+			ID:           claims.UserID,
 			UID:          claims.UID,
 			AccessToken:  pair.AccessToken,
 			RefreshToken: pair.RefreshToken,
@@ -150,6 +153,7 @@ func (us *UserService) Refresh(ctx context.Context, refreshTokenStr string) (*Lo
 	}
 
 	return &LoginResponse{
+		ID:           u.ID,
 		UID:          u.UID,
 		Nickname:     u.Nickname,
 		Avatar:       u.Avatar,
@@ -161,13 +165,13 @@ func (us *UserService) Refresh(ctx context.Context, refreshTokenStr string) (*Lo
 // Logout 登出，从 Redis 删除当前会话的 access + refresh token。
 func (us *UserService) Logout(ctx context.Context, uid, accessJTI, refreshTokenStr string) error {
 	// 1. 删除当前 access token
-	redis.Client.Del(ctx, cache.AccessKey(uid, accessJTI))
+	iredis.Client.Del(ctx, cache.AccessKey(uid, accessJTI))
 
 	// 2. 如果客户端传了 refresh token，解析并删除
 	if refreshTokenStr != "" {
 		refreshClaims, err := jwt.ParseRefreshToken(refreshTokenStr)
 		if err == nil {
-			redis.Client.Del(ctx, cache.RefreshKey(refreshClaims.UID, refreshClaims.JTI))
+			iredis.Client.Del(ctx, cache.RefreshKey(refreshClaims.UID, refreshClaims.JTI))
 		}
 	}
 
@@ -196,7 +200,9 @@ func (us *UserService) GetUserByUID(ctx context.Context, uid string) (*UserInfoR
 }
 
 // GetUserProfile 根据小红书号查询用户主页信息（含计数）。
-func (us *UserService) GetUserProfile(ctx context.Context, userID int64) (*UserProfileResponse, error) {
+// GetUserProfile 查询用户主页信息。
+// viewerID: 当前登录用户 ID（0 表示未登录），用于查询关注状态。
+func (us *UserService) GetUserProfile(ctx context.Context, userID int64, viewerID int64) (*UserProfileResponse, error) {
 	// 1. 查用户信息
 	u, err := us.userRepo.QueryUserByID(ctx, userID)
 	if err != nil {
@@ -210,7 +216,7 @@ func (us *UserService) GetUserProfile(ctx context.Context, userID int64) (*UserP
 	var uc UserCount
 	us.db.WithContext(ctx).Where("user_id = ?", u.ID).First(&uc)
 
-	return &UserProfileResponse{
+	resp := &UserProfileResponse{
 		UID:            u.UID,
 		Nickname:       u.Nickname,
 		Avatar:         u.Avatar,
@@ -221,7 +227,35 @@ func (us *UserService) GetUserProfile(ctx context.Context, userID int64) (*UserP
 		FollowingCount: uc.FollowingCount,
 		LikedCount:     uc.LikedCount,
 		CollectedCount: uc.CollectedCount,
-	}, nil
+	}
+
+	// 3. 查询关注状态（登录用户查看他人主页时）
+	if viewerID > 0 && viewerID != userID {
+		isFollowing := us.isFollowing(ctx, viewerID, userID)
+		isFollowedBy := us.isFollowing(ctx, userID, viewerID)
+		resp.IsFollowing = isFollowing
+		resp.IsFollowedBy = isFollowedBy
+		resp.IsMutual = isFollowing && isFollowedBy
+	}
+
+	return resp, nil
+}
+
+// isFollowing 判断 A 是否关注了 B（Redis 优先 + DB 回源）。
+func (us *UserService) isFollowing(ctx context.Context, userID, targetID int64) bool {
+	// Redis 快速路径
+	key := fmt.Sprintf("user:following:%d", userID)
+	score, err := iredis.Client.ZScore(ctx, key, fmt.Sprintf("%d", targetID)).Result()
+	if err == nil && score > 0 {
+		return true
+	}
+
+	// DB 回源
+	var count int64
+	us.db.WithContext(ctx).Table("t_follow").
+		Where("user_id = ? AND followed_id = ? AND is_deleted = 0", userID, targetID).
+		Count(&count)
+	return count > 0
 }
 
 // EditProfile 编辑用户资料。
@@ -280,7 +314,7 @@ func (us *UserService) updateUserCache(ctx context.Context, userID int64) {
 // 用户不存在时返回 nil, nil。
 func (us *UserService) GetUserByID(ctx context.Context, id int64) (*UserInfoResponse, error) {
 	// 1. 查缓存
-	cached, err := redis.Client.HGetAll(ctx, cache.UserKey(id)).Result()
+	cached, err := iredis.Client.HGetAll(ctx, cache.UserKey(id)).Result()
 	if err == nil && len(cached) > 0 {
 		return parseUserCache(cached, id), nil
 	}
@@ -326,7 +360,7 @@ func (us *UserService) GetUsersByIDs(ctx context.Context, ids []int64) ([]*UserI
 	}
 	cacheResults := make([]cacheResult, len(ids))
 	for i, id := range ids {
-		data, err := redis.Client.HGetAll(ctx, cache.UserKey(id)).Result()
+		data, err := iredis.Client.HGetAll(ctx, cache.UserKey(id)).Result()
 		cacheResults[i] = cacheResult{data: data, err: err}
 	}
 
@@ -380,13 +414,13 @@ func (us *UserService) GetUsersByIDs(ctx context.Context, ids []int64) ([]*UserI
 // warmUserCache 将用户信息写入 Redis Hash 缓存，TTL = 24h。
 func warmUserCache(ctx context.Context, resp *UserInfoResponse) {
 	key := cache.UserKey(resp.ID)
-	redis.Client.HSet(ctx, key, map[string]interface{}{
+	iredis.Client.HSet(ctx, key, map[string]interface{}{
 		"id":       resp.ID,
 		"uid":      resp.UID,
 		"nickname": resp.Nickname,
 		"avatar":   resp.Avatar,
 	})
-	redis.Client.Expire(ctx, key, cache.UserTTL)
+	iredis.Client.Expire(ctx, key, cache.UserTTL)
 }
 
 // parseUserCache 将 Redis Hash 数据解析为 UserInfoResponse。

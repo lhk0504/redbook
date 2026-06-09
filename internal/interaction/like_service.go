@@ -94,7 +94,68 @@ func (ls *LikeService) IsLiked(ctx *gin.Context, noteID int64) (*LikedResponse, 
 	}, nil
 }
 
-// —— 内部方法 ————————————————————————————————————————————
+// GetLikedNotes 获取用户点赞的笔记列表（游标分页）。
+func (ls *LikeService) GetLikedNotes(ctx *gin.Context, userID int64, cursor int64, limit int) ([]LikedNoteItem, int64, bool, error) {
+	zsetKey := cache.UserLikeNoteZSet(userID)
+
+	var noteIDStrs []string
+	var err error
+
+	if cursor > 0 {
+		// 游标分页：取 score < cursor 的记录
+		noteIDStrs, err = iredis.Client.ZRevRangeByScore(ctx, zsetKey, &redis.ZRangeBy{
+			Min:   "-inf",
+			Max:   fmt.Sprintf("(%d", cursor),
+			Count: int64(limit + 1),
+		}).Result()
+	} else {
+		noteIDStrs, err = iredis.Client.ZRevRange(ctx, zsetKey, 0, int64(limit)).Result()
+	}
+	if err != nil && err != redis.Nil {
+		return nil, 0, false, errcode.ErrRedis
+	}
+
+	hasMore := len(noteIDStrs) > limit
+	if hasMore {
+		noteIDStrs = noteIDStrs[:limit]
+	}
+
+	// 批量查笔记详情
+	results := make([]LikedNoteItem, 0, len(noteIDStrs))
+	for _, idStr := range noteIDStrs {
+		noteID, _ := strconv.ParseInt(idStr, 10, 64)
+		if noteID == 0 {
+			continue
+		}
+
+		// 从笔记缓存获取信息
+		noteKey := cache.NoteKey(noteID)
+		data, err := iredis.Client.HGetAll(ctx, noteKey).Result()
+		if err != nil || len(data) == 0 {
+			continue
+		}
+
+		createdAt, _ := time.Parse(time.RFC3339, data["created_at"])
+		var images []string
+		json.Unmarshal([]byte(data["images"]), &images)
+
+		results = append(results, LikedNoteItem{
+			NoteID:    noteID,
+			Title:     data["title"],
+			Content:   data["content"],
+			Images:    images,
+			City:      data["city"],
+			CreatedAt: createdAt,
+		})
+	}
+
+	var nextCursor int64
+	if len(results) > 0 {
+		nextCursor = results[len(results)-1].NoteID
+	}
+
+	return results, nextCursor, hasMore, nil
+}
 
 func (ls *LikeService) like(ctx *gin.Context, userID, noteID int64) (*LikeResponse, error) {
 	userLikeKey := cache.UserLikeNoteZSet(userID)

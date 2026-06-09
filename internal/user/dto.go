@@ -14,6 +14,7 @@ type LoginRequest struct {
 
 // LoginResponse 登录 / 刷新响应体（两者共用同一结构）。
 type LoginResponse struct {
+	ID           int64  `json:"id"`            // 用户 ID（Snowflake）
 	UID          string `json:"uid"`           // 小红书号
 	Nickname     string `json:"nickname"`      // 昵称
 	Avatar       string `json:"avatar"`        // 头像
@@ -46,7 +47,7 @@ type EditProfileRequest struct {
 	Bio      string `json:"bio"      binding:"max=255"`  // 个人简介
 }
 
-// UserProfileResponse 用户主页信息（含计数）。
+// UserProfileResponse 用户主页信息（含计数 + 关系状态）。
 type UserProfileResponse struct {
 	UID            string `json:"uid"`             // 小红书号
 	Nickname       string `json:"nickname"`        // 昵称
@@ -58,4 +59,7 @@ type UserProfileResponse struct {
 	FollowingCount uint   `json:"following_count"` // 关注数
 	LikedCount     uint   `json:"liked_count"`     // 获赞数
 	CollectedCount uint   `json:"collected_count"` // 被收藏数
+	IsFollowing    bool   `json:"is_following"`    // 我是否关注了 ta
+	IsFollowedBy   bool   `json:"is_followed_by"`  // ta 是否关注了我
+	IsMutual       bool   `json:"is_mutual"`       // 是否互关
 }

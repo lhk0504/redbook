@@ -81,6 +81,9 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 		likeAuth.POST("/status", likeHandler.IsLiked) // 是否已点赞
 	}
 
+	// 用户点赞列表（公开接口）
+	r.GET("/api/user/:id/liked", likeHandler.GetLikedNotes)
+
 	// —— social 模块 ————————————————————————————————
 	socialRepo := social.NewSocialRepository(db)
 	socialService := social.NewSocialService(db, socialRepo, prod)

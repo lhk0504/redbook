@@ -1,6 +1,8 @@
 package interaction
 
 import (
+	"strconv"
+
 	"redbook/internal/pkg/errcode"
 	"redbook/internal/pkg/response"
 
@@ -65,4 +67,33 @@ func (h *LikeHandler) IsLiked(c *gin.Context) {
 	}
 
 	response.Success(c, resp)
+}
+
+// GetLikedNotes 获取用户点赞的笔记列表。
+//
+//	GET /api/user/:id/liked?cursor=0&limit=20
+func (h *LikeHandler) GetLikedNotes(c *gin.Context) {
+	userID, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.ErrorWithMsg(c, errcode.ErrInvalidParam, "invalid user id")
+		return
+	}
+
+	cursor, _ := strconv.ParseInt(c.DefaultQuery("cursor", "0"), 10, 64)
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+
+	notes, nextCursor, hasMore, err := h.likeService.GetLikedNotes(c, userID, cursor, limit)
+	if err != nil {
+		if e, ok := err.(*errcode.Error); ok {
+			response.Error(c, e)
+		} else {
+			response.Error(c, errcode.ErrInternal)
+		}
+		return
+	}
+
+	response.CursorPaginated(c, notes, nextCursor, hasMore)
 }

@@ -3,6 +3,7 @@ package interaction
 import (
 	"encoding/json"
 	"fmt"
+	"time"
 )
 
 // LikeRequest 点赞/取消点赞请求。
@@ -41,4 +42,14 @@ type LikeResponse struct {
 type LikedResponse struct {
 	NoteID int64 `json:"note_id"`
 	Liked  bool  `json:"liked"`
+}
+
+// LikedNoteItem 点赞列表项。
+type LikedNoteItem struct {
+	NoteID    int64     `json:"note_id"`
+	Title     string    `json:"title"`
+	Content   string    `json:"content"`
+	Images    []string  `json:"images"`
+	City      string    `json:"city"`
+	CreatedAt time.Time `json:"created_at"`
 }

@@ -194,7 +194,13 @@ func (h *UserHandler) GetUserProfile(c *gin.Context) {
 		return
 	}
 
-	resp, err := h.userService.GetUserProfile(c, userID)
+	// 获取当前登录用户 ID（可选，未登录时为 0）
+	var viewerID int64
+	if claims := middleware.GetClaims(c); claims != nil {
+		viewerID = claims.UserID
+	}
+
+	resp, err := h.userService.GetUserProfile(c, userID, viewerID)
 	if err != nil {
 		if e, ok := err.(*errcode.Error); ok {
 			response.Error(c, e)

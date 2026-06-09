@@ -58,3 +58,27 @@ func (h *FeedHandler) GetHotList(c *gin.Context) {
 
 	response.Success(c, hots)
 }
+
+// FollowingFeed 关注流。
+//
+//	GET /api/feed/following?cursor=0&limit=20
+//	Header: Authorization: Bearer <access_token>
+func (h *FeedHandler) FollowingFeed(c *gin.Context) {
+	cursor, _ := strconv.ParseInt(c.DefaultQuery("cursor", "0"), 10, 64)
+	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "20"))
+	if limit <= 0 || limit > 50 {
+		limit = 20
+	}
+
+	items, nextCursor, hasMore, err := h.service.FollowingFeed(c, cursor, limit)
+	if err != nil {
+		if e, ok := err.(*errcode.Error); ok {
+			response.Error(c, e)
+		} else {
+			response.Error(c, errcode.ErrInternal)
+		}
+		return
+	}
+
+	response.CursorPaginated(c, items, nextCursor, hasMore)
+}

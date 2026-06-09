@@ -119,6 +119,11 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 		feedGroup.GET("/discover", feedHandler.DiscoverFeed) // 发现页
 		feedGroup.GET("/hot", feedHandler.GetHotList)        // 热榜
 	}
+
+	feedAuth := r.Group("/api/feed", middleware.Auth(), middleware.TrackActivity())
+	{
+		feedAuth.GET("/following", feedHandler.FollowingFeed) // 关注流
+	}
 	// —— notification 模块 ————————————————————————————————
 	notifRepo := notification.NewNotificationRepository(db)
 	sseManager := notification.NewSSEManager()

@@ -1,6 +1,7 @@
 package feed
 
 import (
+	"container/heap"
 	"context"
 	_ "embed"
 	"encoding/json"
@@ -8,6 +9,7 @@ import (
 	"strconv"
 	"time"
 
+	"redbook/internal/middleware"
 	"redbook/internal/note"
 	"redbook/internal/pkg/cache"
 	"redbook/internal/pkg/errcode"
@@ -292,6 +294,268 @@ func (s *FeedService) GetHotList(ctx *gin.Context) ([]HotResponse, error) {
 	return hots, nil
 }
 
-// func (s *FeedService) GetFollowsFeed(ctx *gin.Context) {
+// FollowingFeed 关注流（推拉结合 + K-way 堆归并）。
+func (s *FeedService) FollowingFeed(ctx *gin.Context, cursor int64, limit int) ([]*FeedItem, int64, bool, error) {
+	claims := middleware.GetClaims(ctx)
+	if claims == nil {
+		return nil, 0, false, errcode.ErrUnauthorized
+	}
+	userID := claims.UserID
 
-// }
+	// 1. 从收件箱读取已推送的笔记
+	pushed := s.readInbox(ctx, userID, cursor, limit)
+
+	// 2. 从每个大 V 各拉取 limit 条
+	pulled := s.pullLargeVNotes(ctx, userID, cursor, limit)
+
+	// 3. K-way 堆归并 + 去重
+	merged := kWayMerge(limit, pushed, pulled...)
+
+	if len(merged) == 0 {
+		return nil, 0, false, nil
+	}
+
+	// 4. 批量查笔记详情
+	ids := make([]string, len(merged))
+	for i, item := range merged {
+		ids[i] = item.id
+	}
+	results := s.batchGetNotes(ctx, ids)
+
+	// 5. 过滤黑名单
+	// results = s.filterBlacklisted(ctx, userID, results)
+
+	// 6. 游标 = 最后一条的 score
+	hasMore := len(merged) >= limit
+	nextCursor := int64(merged[len(merged)-1].score)
+
+	return results, nextCursor, hasMore, nil
+}
+
+// readInbox 从用户收件箱读取已推送的笔记（游标分页，score 降序）。
+func (s *FeedService) readInbox(ctx context.Context, userID int64, cursor int64, limit int) []scoredID {
+	inboxKey := cache.FeedFollowingKey(userID)
+
+	if cursor > 0 {
+		results, err := iredis.Client.ZRevRangeByScoreWithScores(ctx, inboxKey, &redis.ZRangeBy{
+			Min:   "-inf",
+			Max:   fmt.Sprintf("(%d", cursor),
+			Count: int64(limit),
+		}).Result()
+		if err != nil {
+			return nil
+		}
+		return toScoredIDs(results)
+	}
+
+	results, err := iredis.Client.ZRevRangeWithScores(ctx, inboxKey, 0, int64(limit-1)).Result()
+	if err != nil {
+		return nil
+	}
+	return toScoredIDs(results)
+}
+
+// pullLargeVNotes 从每个大 V 各拉取 limit 条（非平均分配）。
+func (s *FeedService) pullLargeVNotes(ctx context.Context, userID int64, cursor int64, limit int) [][]scoredID {
+	largeVIDs := s.getLargeVFollowees(ctx, userID)
+
+	if len(largeVIDs) == 0 {
+		return nil
+	}
+
+	pipe := iredis.Client.Pipeline()
+	cmds := make([]*redis.ZSliceCmd, len(largeVIDs))
+	for i, vid := range largeVIDs {
+		authorKey := cache.FeedAuthorKey(vid)
+		if cursor > 0 {
+			cmds[i] = pipe.ZRevRangeByScoreWithScores(ctx, authorKey, &redis.ZRangeBy{
+				Min:   "-inf",
+				Max:   fmt.Sprintf("(%d", cursor),
+				Count: int64(limit),
+			})
+		} else {
+			cmds[i] = pipe.ZRevRangeWithScores(ctx, authorKey, 0, int64(limit-1))
+		}
+	}
+	pipe.Exec(ctx)
+
+	streams := make([][]scoredID, 0, len(largeVIDs))
+	for _, cmd := range cmds {
+		results, err := cmd.Result()
+		if err == nil && len(results) > 0 {
+			streams = append(streams, toScoredIDs(results))
+		}
+	}
+	return streams
+}
+
+// getLargeVFollowees 获取用户关注的大 V 列表。
+// 优先从 Redis 获取（user:following ZSet + user:count Hash），
+// 失败则回源 DB。
+func (s *FeedService) getLargeVFollowees(ctx context.Context, userID int64) []int64 {
+	// 1. 尝试从 Redis 获取
+	ids, err := s.getLargeVFromRedis(ctx, userID)
+	if err == nil && len(ids) > 0 {
+		return ids
+	}
+
+	// 2. 回源 DB
+	return s.getLargeVFromDB(ctx, userID)
+}
+
+// getLargeVFromRedis 从 Redis 获取大 V 关注列表。
+func (s *FeedService) getLargeVFromRedis(ctx context.Context, userID int64) ([]int64, error) {
+	followingKey := cache.UserFollowingKey(userID)
+
+	// 获取所有关注的人
+	followeeStrs, err := iredis.Client.ZRange(ctx, followingKey, 0, -1).Result()
+	if err != nil {
+		return nil, err
+	}
+	if len(followeeStrs) == 0 {
+		return nil, nil
+	}
+
+	// Pipeline 批量查粉丝数
+	pipe := iredis.Client.Pipeline()
+	countCmds := make([]*redis.MapStringStringCmd, len(followeeStrs))
+	for i, fid := range followeeStrs {
+		countCmds[i] = pipe.HGetAll(ctx, cache.UserCountKey(parseID(fid)))
+	}
+	pipe.Exec(ctx)
+
+	// 过滤 follower_count >= 阈值
+	var largeVIDs []int64
+	for i, cmd := range countCmds {
+		data, err := cmd.Result()
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		followerCount, _ := strconv.ParseInt(data["follower_count"], 10, 64)
+		if followerCount >= cache.LargeVThreshold {
+			id := parseID(followeeStrs[i])
+			if id > 0 {
+				largeVIDs = append(largeVIDs, id)
+			}
+		}
+	}
+
+	return largeVIDs, nil
+}
+
+// getLargeVFromDB 从 DB 获取大 V 关注列表。
+func (s *FeedService) getLargeVFromDB(ctx context.Context, userID int64) []int64 {
+	var largeVIDs []int64
+	s.db.WithContext(ctx).
+		Table("t_follow f").
+		Joins("JOIN t_user_count uc ON f.followed_id = uc.user_id").
+		Where("f.user_id = ? AND f.is_deleted = 0 AND uc.follower_count >= ?", userID, cache.LargeVThreshold).
+		Pluck("f.followed_id", &largeVIDs)
+	return largeVIDs
+}
+
+// scoredID 带分数的 ID。
+type scoredID struct {
+	id    string
+	score float64
+}
+
+func toScoredIDs(results []redis.Z) []scoredID {
+	out := make([]scoredID, len(results))
+	for i, r := range results {
+		out[i] = scoredID{id: r.Member.(string), score: r.Score}
+	}
+	return out
+}
+
+// kWayMerge K-way 堆归并，从多个有序流中取前 limit 个最大元素，自动去重。
+func kWayMerge(limit int, inbox []scoredID, streams ...[]scoredID) []scoredID {
+	h := &scoredHeap{}
+	seen := make(map[string]bool)
+
+	if len(inbox) > 0 {
+		heap.Push(h, streamItem{scoredID: inbox[0], source: -1, offset: 0})
+	}
+
+	for i, stream := range streams {
+		if len(stream) > 0 {
+			heap.Push(h, streamItem{scoredID: stream[0], source: i, offset: 0})
+		}
+	}
+
+	var result []scoredID
+
+	for h.Len() > 0 && len(result) < limit {
+		item := heap.Pop(h).(streamItem)
+
+		if !seen[item.id] {
+			seen[item.id] = true
+			result = append(result, item.scoredID)
+		}
+
+		if item.source == -1 {
+			if item.offset+1 < len(inbox) {
+				heap.Push(h, streamItem{
+					scoredID: inbox[item.offset+1],
+					source:   -1,
+					offset:   item.offset + 1,
+				})
+			}
+		} else {
+			stream := streams[item.source]
+			if item.offset+1 < len(stream) {
+				heap.Push(h, streamItem{
+					scoredID: stream[item.offset+1],
+					source:   item.source,
+					offset:   item.offset + 1,
+				})
+			}
+		}
+	}
+
+	return result
+}
+
+// streamItem 堆元素。
+type streamItem struct {
+	scoredID
+	source int
+	offset int
+}
+
+// scoredHeap 最大堆（按 score 降序）。
+type scoredHeap []streamItem
+
+func (h scoredHeap) Len() int            { return len(h) }
+func (h scoredHeap) Less(i, j int) bool  { return h[i].score > h[j].score }
+func (h scoredHeap) Swap(i, j int)       { h[i], h[j] = h[j], h[i] }
+func (h *scoredHeap) Push(x interface{}) { *h = append(*h, x.(streamItem)) }
+func (h *scoredHeap) Pop() interface{} {
+	old := *h
+	n := len(old)
+	item := old[n-1]
+	*h = old[:n-1]
+	return item
+}
+
+// filterBlacklisted 过滤黑名单用户的笔记。
+func (s *FeedService) filterBlacklisted(ctx context.Context, userID int64, items []*FeedItem) []*FeedItem {
+	blockKey := cache.UserBlockingKey(userID)
+	blocked, err := iredis.Client.SMembers(ctx, blockKey).Result()
+	if err != nil || len(blocked) == 0 {
+		return items
+	}
+
+	blockedSet := make(map[string]bool, len(blocked))
+	for _, b := range blocked {
+		blockedSet[b] = true
+	}
+
+	filtered := make([]*FeedItem, 0, len(items))
+	for _, item := range items {
+		if !blockedSet[strconv.FormatInt(item.UserID, 10)] {
+			filtered = append(filtered, item)
+		}
+	}
+	return filtered
+}

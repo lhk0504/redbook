@@ -80,6 +80,20 @@ func FeedDiscoverKey() string {
 	return "feed:discover"
 }
 
+// FeedFollowingKey 用户关注流 ZSet key。
+// 格式：feed:following:{user_id}
+// 存储小 V 推送的笔记，score = 发布时间戳（UnixMicro），member = note_id。
+func FeedFollowingKey(userID int64) string {
+	return fmt.Sprintf("feed:following:%d", userID)
+}
+
+// FeedAuthorKey 作者笔记 ZSet key（大 V 专用）。
+// 格式：feed:author:{user_id}
+// 存储大 V 发布的笔记，读时拉取。
+func FeedAuthorKey(userID int64) string {
+	return fmt.Sprintf("feed:author:%d", userID)
+}
+
 // ============================================================
 // 用户相关 key
 // ============================================================

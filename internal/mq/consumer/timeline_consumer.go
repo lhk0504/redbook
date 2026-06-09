@@ -83,7 +83,7 @@ func (tc *TimeLineConsumer) process(ctx context.Context, msg *primitive.MessageE
 		return err
 	}
 	if userInfo.FollowerCount <= 1000 {
-		// 2.1.1 粉丝数量小于1000，先查redis缓存，redis缓存中保存了最近关注当前用户的1000个粉丝。缓存获取再查数据库。
+		// 小 V：从 Redis 粉丝 ZSet 读全量粉丝
 		allFansKey := cache.UserFollowersKey(payload.UserID)
 		fans, err := iredis.Client.ZRange(ctx, allFansKey, 0, -1).Result()
 		if err != nil {
@@ -93,29 +93,76 @@ func (tc *TimeLineConsumer) process(ctx context.Context, msg *primitive.MessageE
 		if err != nil {
 			return nil
 		}
-		data, err := json.Marshal(TimePush{
-			UserId:     payload.UserID,
-			Fans:       fans_int,
-			TaskId:     1,
-			LastFanId:  0,
-			NoteId:     payload.NoteID,
-			CreateTime: payload.CreateTime,
-		})
+		return tc.sendTimePush(ctx, payload, fans_int, 1)
+	}
+
+	// 大 V：分批从 v:active_followers:{uid} 读活跃粉丝，每批独立推送
+	return tc.pushLargeV(ctx, payload)
+}
+
+// pushLargeV 大 V 推送：分批读活跃粉丝，每批发送一条 timeline_push 消息。
+func (tc *TimeLineConsumer) pushLargeV(ctx context.Context, payload struct {
+	NoteID     int64     `json:"note_id"`
+	UserID     int64     `json:"user_id"`
+	CreateTime time.Time `json:"create_time"`
+}) error {
+	activeFansKey := cache.VActiveFollowersKey(payload.UserID)
+	const batchSize = 1000
+	var offset int64
+
+	for {
+		// 分批读 ZSet（按 score 倒序，每批 1000）
+		fans, err := iredis.Client.ZRevRange(ctx, activeFansKey, offset, offset+batchSize-1).Result()
+		if err != nil {
+			log.Printf("[timeline-Consumer] read active fans error: v=%d err=%v", payload.UserID, err)
+			return nil
+		}
+		if len(fans) == 0 {
+			break
+		}
+
+		fansInt, err := StringSliceToInt64Slice(fans)
 		if err != nil {
 			return nil
 		}
 
-		msgKey := strconv.FormatInt(payload.NoteID, 10) + "_" + "1"
-		err = tc.prod.Send(ctx, "timeline_push", msgKey, string(data))
-		if err != nil {
+		// 每批独立推送
+		if err := tc.sendTimePush(ctx, payload, fansInt, 2); err != nil {
+			log.Printf("[timeline-Consumer] push batch error: v=%d offset=%d err=%v", payload.UserID, offset, err)
 			return err
 		}
+
+		// 不足一批说明已读完
+		if len(fans) < batchSize {
+			break
+		}
+		offset += batchSize
 	}
-	// TODO 先暂时不执行
-	// 2.1.2 发送消息到time_push主题，由time_push消息消费者执行写入粉丝收件箱
-	// 2.2.1 粉丝数量大于1000，直接查询数据库，将用户id作为游标进行查询，排序条件为用户登录时间，一次返回1000个，发送消息到time_push主题
-	// 直接从数据库查询代价太大了，可以记录用户行为数据，在登陆或者活跃的时候，为用户关注的大V zset记录活跃用户值，
+
 	return nil
+}
+
+// sendTimePush 发送推送消息到 timeline_push topic。
+// taskType: 1=小V全量推送, 2=大V活跃粉丝推送。
+func (tc *TimeLineConsumer) sendTimePush(ctx context.Context, payload struct {
+	NoteID     int64     `json:"note_id"`
+	UserID     int64     `json:"user_id"`
+	CreateTime time.Time `json:"create_time"`
+}, fans []int64, taskType int) error {
+	data, err := json.Marshal(TimePush{
+		UserId:     payload.UserID,
+		Fans:       fans,
+		TaskId:     taskType,
+		LastFanId:  0,
+		NoteId:     payload.NoteID,
+		CreateTime: payload.CreateTime,
+	})
+	if err != nil {
+		return nil
+	}
+
+	msgKey := strconv.FormatInt(payload.NoteID, 10) + "_" + strconv.Itoa(taskType)
+	return tc.prod.Send(ctx, "timeline_push", msgKey, string(data))
 }
 func StringSliceToInt64Slice(strs []string) ([]int64, error) {
 	if strs == nil {

@@ -291,3 +291,7 @@ func (s *FeedService) GetHotList(ctx *gin.Context) ([]HotResponse, error) {
 	}
 	return hots, nil
 }
+
+// func (s *FeedService) GetFollowsFeed(ctx *gin.Context) {
+
+// }

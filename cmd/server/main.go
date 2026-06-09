@@ -11,6 +11,7 @@ import (
 
 	"redbook/config"
 	"redbook/internal/comment"
+	"redbook/internal/feed"
 	"redbook/internal/http"
 	"redbook/internal/middleware"
 	"redbook/internal/mq"
@@ -123,6 +124,9 @@ func main() {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	go mq.StartWorker(ctx, db, prod)
+
+	// 9. 启动大 V 活跃粉丝刷新任务
+	go feed.StartActiveFollowerRefresh(ctx, db)
 
 	// 8. 初始化路由
 	r := http.SetRouter(db, prod, config.Conf)

@@ -85,10 +85,16 @@ func FeedDiscoverKey() string {
 // ============================================================
 
 // UserKey 用户信息缓存 key。
-// 格式：user:{user_id}（使用 Snowflake ID，非小红书号）
+// 格式：user:{user_id}
 // TTL：UserTTL
 func UserKey(userID int64) string {
 	return fmt.Sprintf("user:profile:%d", userID)
+}
+
+// UserCounterKey 用户 ID 自增计数器 key。
+// 使用 Redis INCR 生成分布式唯一用户 ID。
+func UserCounterKey() string {
+	return "user:id:counter"
 }
 func UserLikeNoteZSet(userId int64) string {
 	return fmt.Sprintf("user:liked:%d", userId)
@@ -132,6 +138,17 @@ func UserUnreadKey(userID int64) string {
 	return fmt.Sprintf("user:unread:%d", userID)
 }
 
+// UserActiveKey 用户每日活跃 Bitmap key。
+// 格式：user:active:{yyyyMMdd}
+// 每天一个 Bitmap，第 N 位 = 1 表示用户 N 当天活跃。
+// TTL：7 天，过期自动清理。
+func UserActiveKey(date string) string {
+	return fmt.Sprintf("user:active:%s", date)
+}
+
+// UserActiveTTL 活跃 Bitmap 保留天数。
+const UserActiveTTL = 7 * 24 * time.Hour
+
 // 获取维护当前分钟的桶
 
 func HotMinuteKey(minute string) string {
@@ -161,3 +178,13 @@ const NoteCommentsMaxLen = 100
 func NoteCommentsKey(noteID int64) string {
 	return fmt.Sprintf("note:comments:%d", noteID)
 }
+
+// VActiveFollowersKey 大 V 活跃粉丝 ZSet key。
+// 格式：v:active_followers:{user_id}
+// 存储活跃粉丝的 user_id，由后台定时任务每 5 分钟刷新。
+func VActiveFollowersKey(userID int64) string {
+	return fmt.Sprintf("v:active_followers:%d", userID)
+}
+
+// LargeVThreshold 大 V 粉丝阈值。
+const LargeVThreshold = 10000

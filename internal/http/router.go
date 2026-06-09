@@ -61,7 +61,7 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 	}
 
 	// 需要登录的接口
-	noteAuth := r.Group("/api/note", middleware.Auth())
+	noteAuth := r.Group("/api/note", middleware.Auth(), middleware.TrackActivity())
 	{
 		noteAuth.POST("", middleware.Idempotency(), noteHandler.CreateNote) // 发布笔记
 		noteAuth.POST("/draft", noteHandler.SaveDraft)                      // 保存草稿
@@ -75,7 +75,7 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 	likeService := interaction.NewLikeService(db, prod)
 	likeHandler := interaction.NewLikeHandler(likeService)
 
-	likeAuth := r.Group("/api/like", middleware.Auth())
+	likeAuth := r.Group("/api/like", middleware.Auth(), middleware.TrackActivity())
 	{
 		likeAuth.POST("", likeHandler.Like)           // 点赞/取消点赞
 		likeAuth.POST("/status", likeHandler.IsLiked) // 是否已点赞
@@ -89,7 +89,7 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 	socialService := social.NewSocialService(db, socialRepo, prod)
 	socialHandler := social.NewSocialHandler(socialService)
 
-	socialAuth := r.Group("/api/user", middleware.Auth())
+	socialAuth := r.Group("/api/user", middleware.Auth(), middleware.TrackActivity())
 	{
 		socialAuth.POST("/:id/follow", middleware.RateLimitByIP(20, 30), middleware.RateLimitByUserID(10, 15), socialHandler.Follow) // 关注/取关（双层限流）
 		socialAuth.GET("/:id/follow/status", socialHandler.GetFollowStatus) // 关注状态
@@ -114,7 +114,7 @@ func SetRouter(db *gorm.DB, prod producer.Producer, cfg *config.Config) *gin.Eng
 	feedService := feed.NewFeedService(db, noteService)
 	feedHandler := feed.NewFeedHandler(feedService)
 
-	feedGroup := r.Group("/api/feed")
+	feedGroup := r.Group("/api/feed", middleware.TrackActivity())
 	{
 		feedGroup.GET("/discover", feedHandler.DiscoverFeed) // 发现页
 		feedGroup.GET("/hot", feedHandler.GetHotList)        // 热榜

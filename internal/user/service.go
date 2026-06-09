@@ -10,7 +10,6 @@ import (
 	"redbook/internal/pkg/errcode"
 	"redbook/internal/pkg/jwt"
 	iredis "redbook/internal/pkg/redis"
-	"redbook/internal/pkg/snowflake"
 
 	"golang.org/x/crypto/bcrypt"
 	"gorm.io/gorm"
@@ -43,9 +42,13 @@ func (us *UserService) CreateUser(ctx context.Context, user *User) error {
 	}
 	user.Password = string(hashed)
 
-	// 3. 生成 Snowflake ID 和小红书号 UID
-	user.ID = snowflake.GenID()
-	user.UID = strconv.FormatInt(snowflake.GenID(), 10)
+	// 3. 使用 Redis INCR 生成用户 ID 和小红书号 UID
+	id, err := iredis.Client.Incr(ctx, cache.UserCounterKey()).Result()
+	if err != nil {
+		return errcode.ErrRedis
+	}
+	user.ID = id
+	user.UID = strconv.FormatInt(id, 10)
 
 	// 4. 写入 MySQL
 	if err := us.userRepo.CreateUser(ctx, user); err != nil {
